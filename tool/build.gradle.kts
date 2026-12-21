@@ -54,6 +54,15 @@ android {
         }
     }
 
+    // Spur nutzt weder Kamera noch QR-/Barcode-Scanner. Der Scanner aus dem SDK bringt
+    // ein großes natives Modell und Erkennungsmodelle mit – beides wird nicht mit eingepackt.
+    packaging {
+        jniLibs.excludes += "**/libbarhopper_v3.so"
+    }
+    androidResources {
+        ignoreAssetsPatterns += "mlkit_barcode_models"
+    }
+
     lint {
         warningsAsErrors = false
         error += "RestrictedApi"

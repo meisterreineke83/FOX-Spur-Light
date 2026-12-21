@@ -34,7 +34,7 @@ class TextEditorScreen(
                 onSubmit = { goBack(it.toString()) },
                 onBack = { goBack(null) },
                 modifier = Modifier.background(LightThemeTokens.colors.background),
-                initialCaps = false,
+                autoCapitalize = false,
             )
         }
     }

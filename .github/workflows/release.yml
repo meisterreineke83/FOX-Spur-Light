@@ -46,14 +46,14 @@ jobs:
 
       - name: Tests + APK
         if: steps.ver.outputs.skip != 'true'
-        run: ./gradlew -DlightSdk.toolOnly=true :tool:testDebugUnitTest :tool:assembleDebug --stacktrace
+        run: ./gradlew -DlightSdk.toolOnly=true -DlightSdk.abiFilters=arm64-v8a :tool:testDebugUnitTest :tool:assembleRelease --stacktrace
 
       - name: APK umbenennen
         if: steps.ver.outputs.skip != 'true'
         id: apk
         run: |
           TAG="${{ steps.ver.outputs.tag }}"
-          SRC=$(ls tool/build/outputs/apk/debug/*.apk | head -1)
+          SRC=$(ls tool/build/outputs/apk/release/*.apk | head -1)
           OUT="fox-spur-light-${TAG}.apk"
           cp "$SRC" "$OUT"
           echo "file=$OUT" >> "$GITHUB_OUTPUT"

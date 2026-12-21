@@ -112,13 +112,13 @@ prüft, dass zu jeder möglichen Ansage ein Clip existiert. Straßennamen werden
 ## Bauen
 
 Jeder Push auf `main` baut das Tool per GitHub Actions („Tool bauen“). Die fertige APK liegt
-im jeweiligen Lauf unter **Artifacts → fox-spur-light-debug-apk**.
+im jeweiligen Lauf unter **Artifacts → fox-spur-light-apk**.
 
 Lokal (Android Studio oder Kommandozeile, JDK 17 + Android SDK):
 
 ```bash
 ./gradlew -DlightSdk.toolOnly=true :tool:testDebugUnitTest   # Tests
-./gradlew -DlightSdk.toolOnly=true :tool:assembleDebug        # APK
+./gradlew -DlightSdk.toolOnly=true -DlightSdk.abiFilters=arm64-v8a :tool:assembleRelease   # APK (schlank)
 ```
 
 ## Aufs Phone

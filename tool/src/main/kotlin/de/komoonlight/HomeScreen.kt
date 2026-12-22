@@ -105,7 +105,7 @@ class HomeViewModel(
                     syncStatus.value = waiting(pending.size - done) + " – kein Netz"
                     return@launch
                 } catch (e: Exception) {
-                    rejected = "Fehler ${e.javaClass.simpleName}"
+                    rejected = "Unerwarteter Fehler: ${e.message.orEmpty().take(80)}"
                 }
             }
             uploads.value += done

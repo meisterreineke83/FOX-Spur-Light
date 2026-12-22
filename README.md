@@ -1,5 +1,9 @@
 # FOX Spur Light
 
+<p align="center">
+  <img src="docs/screenshots/1-start.png" alt="Startbildschirm" width="260">
+</p>
+
 Ein kleines Tool für das Light Phone III zum Aufzeichnen und Navigieren beim **Radfahren und Wandern** –
 mit Zugriff auf meinen Komoot-Account (geplante Touren laden, Aufzeichnungen hochladen).
 

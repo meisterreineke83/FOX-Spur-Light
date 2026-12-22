@@ -7,7 +7,7 @@ package de.komoonlight
 enum class Activity(
     val key: String,
     val label: String,
-    /** Wie die Aufzeichnung bei Komoot heißt, z. B. „Wanderung 21.10.2026, 17:45“. */
+    /** Wie die Aufzeichnung bei Komoot heißt, z. B. „21.10.2026, 17:45 Wanderung“. */
     val tourName: String,
     /** Sportart-Kennung der Komoot-API. */
     val komootSport: String,

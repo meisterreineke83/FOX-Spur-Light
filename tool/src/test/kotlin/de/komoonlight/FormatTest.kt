@@ -31,7 +31,7 @@ class FormatTest {
 
     @Test
     fun namesUploadFromFileName() {
-        assertEquals("Radtour 21.10.2026, 17:45", uploadName("2026-10-21_17-45.gpx"))
+        assertEquals("21.10.2026, 17:45 Radtour", uploadName("2026-10-21_17-45.gpx"))
         assertEquals("Radtour", uploadName("irgendwas.gpx"))
     }
 
@@ -46,8 +46,8 @@ class FormatTest {
 
     @Test
     fun namesHikesAndRides() {
-        assertEquals("Wanderung 21.10.2026, 17:45", uploadName("2026-10-21_17-45_hike.gpx"))
-        assertEquals("Radtour 21.10.2026, 17:45", uploadName("2026-10-21_17-45_bike.gpx"))
+        assertEquals("21.10.2026, 17:45 Wanderung", uploadName("2026-10-21_17-45_hike.gpx"))
+        assertEquals("21.10.2026, 17:45 Radtour", uploadName("2026-10-21_17-45_bike.gpx"))
         assertEquals(Activity.HIKE, Activity.fromFileName("2026-10-21_17-45_hike.gpx"))
         assertEquals(Activity.BIKE, Activity.fromFileName("2026-10-21_17-45.gpx")) // alte Dateien
         assertEquals("hike", Activity.fromFileName("x_hike.gpx").komootSport)

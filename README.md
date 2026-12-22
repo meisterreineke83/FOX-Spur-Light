@@ -12,15 +12,17 @@ Das Repo enthält das komplette [Light SDK](https://github.com/lightphone/light-
 > Nutzt dieselben **inoffiziellen** Komoot-Endpunkte wie [KomootGPX](https://pypi.org/project/komootgpx/).
 > Nur für den privaten Gebrauch mit dem eigenen Account. Komoot kann die Endpunkte jederzeit ändern.
 
-## Funktionen (v0.11)
+## Funktionen (v0.13)
 
+- **Startscreen mit vier großen Knöpfen**: Bike, Hike, Past (gefahren), Future (geplant);
+  Zahnrad für Einstellungen (Karte, Ansagen, Komoot-Konto, Version)
 - **Rad oder Wandern**: ohne geplante Tour sofort aufzeichnen – Kilometer, Zeit, Ø-Tempo
   (geht auch ohne Komoot-Anmeldung). Bei geplanten Touren gilt die in Komoot geplante Sportart.
-  Bestimmt Name („Radtour …“ / „Wanderung …“) und Sportart beim Upload.
+  Bestimmt Name („… Radtour“ / „… Wanderung“) und Sportart beim Upload.
 - **Auto-Pause**: 5 s Stillstand (< 10 m Rad, < 4 m zu Fuß) pausiert die Aufzeichnung, weiterfahren setzt sie fort;
   Fahrzeit und Ø-Tempo zählen nur die Bewegung
 - Anmeldung mit Komoot-E-Mail + Passwort – gespeichert wird nur der Token
-- Touren getrennt nach **Geplant** und **Gefahren**, mit Datum und Länge
+- Touren getrennt nach **Future** (geplant) und **Past** (gefahren), mit Datum und Länge
   - geplante Tour: Vorschau der ganzen Route, Navigation erst mit **„Route starten“**,
     „Beenden“ speichert die Fahrt (→ Komoot)
   - gefahrene Tour: nur ansehen – ohne Aufnahme- und Ton-Knopf
@@ -34,7 +36,7 @@ Das Repo enthält das komplette [Light SDK](https://github.com/lightphone/light-
   „Du hast die Route verlassen“, „Du hast dein Ziel erreicht“ – oben rechts „Ton an / Stumm“
 - Zusätzlich Vibration: einmal ~200 m vor der Abbiegung, zweimal „jetzt“, lang bei Abweichung > 50 m
 - **Fahrten landen automatisch bei Komoot unter „Gefahren“**: Nach jeder Aufzeichnung wird sie
-  hochgeladen („Radtour 21.10.2026, 17:45“, Sportart Fahrrad). Ohne Netz oder Anmeldung wartet sie
+  hochgeladen („21.10.2026, 17:45 Radtour“, Sportart Fahrrad). Ohne Netz oder Anmeldung wartet sie
   und wird beim nächsten Öffnen des Startscreens nachgeholt – antippen versucht es sofort erneut.
 - Zusätzlich als GPX im **LightOS Tool Manager** (Browser) unter „Aufzeichnungen“
 - **GPS über „GPS Logger for Android“**, solange LightOS Spur den Standort verweigert (siehe unten)
@@ -65,7 +67,10 @@ Spur verwirft Punkte, die älter als 30 s ankommen, damit die Navigation nicht s
 tool/
 ├── lighttool.toml                  ID, Name, Berechtigungen (statt AndroidManifest)
 └── src/main/kotlin/de/komoonlight/
-    ├── HomeScreen.kt               Login + Tourenliste (Startscreen)
+    ├── HomeScreen.kt               Startscreen mit vier Knöpfen, Uploads nachholen
+    ├── ToursScreen.kt              Past / Future: Tourenliste
+    ├── LoginScreen.kt              Anmeldung bei Komoot
+    ├── SettingsScreen.kt           Einstellungen
     ├── NavScreen.kt                Navigation / freie Fahrt, Aufnahme, Vibration
     ├── Format.kt                   Datum, Fahrzeit (getestet)
     ├── TextEditorScreen.kt         Light-Tastatur für Eingabefelder
@@ -81,6 +86,7 @@ tool/
     ├── nav/VoiceAnnouncer.kt       Abspielen über LightAudio
     ├── geo/                        Geometrie, GPX, Kartenprojektion (MapView, getestet)
     ├── map/TileStore.kt            Kartenkacheln laden + zwischenspeichern
+    ├── ui/Pictogram.kt             Symbole der großen Knöpfe
     └── ui/RouteView.kt             Karte + Route zeichnen
 ```
 

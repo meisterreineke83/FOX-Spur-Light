@@ -1,22 +1,24 @@
 package de.komoonlight
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.RowScope
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.unit.dp
+import androidx.compose.ui.semantics.Role
 import androidx.datastore.core.DataStore
 import androidx.datastore.preferences.core.Preferences
 import androidx.lifecycle.viewModelScope
@@ -27,8 +29,8 @@ import com.thelightphone.sdk.LightViewModel
 import com.thelightphone.sdk.SealedLightActivity
 import com.thelightphone.sdk.SimpleLightScreen
 import com.thelightphone.sdk.ui.LightBarButton
+import com.thelightphone.sdk.ui.LightIcons
 import com.thelightphone.sdk.ui.LightText
-import com.thelightphone.sdk.ui.LightTextField
 import com.thelightphone.sdk.ui.LightTextVariant
 import com.thelightphone.sdk.ui.LightTheme
 import com.thelightphone.sdk.ui.LightThemeController
@@ -38,36 +40,27 @@ import com.thelightphone.sdk.ui.LightTopBarCenter
 import com.thelightphone.sdk.ui.gridUnitsAsDp
 import com.thelightphone.sdk.ui.lightClickable
 import de.komoonlight.komoot.KomootClient
+import de.komoonlight.ui.Pictogram
+import de.komoonlight.ui.PictogramView
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.launch
 
+/** Startscreen – kümmert sich nebenbei um Fahrten, die noch zu Komoot müssen. */
 class HomeViewModel(
     dataStore: DataStore<Preferences>,
     private val fileShare: LightFileShare,
 ) : LightViewModel<Unit>() {
     private val store = Store(dataStore)
-    val client = KomootClient()
+    private val client = KomootClient()
 
-    val session = MutableStateFlow<KomootClient.Session?>(null)
-    val tab = MutableStateFlow(KomootClient.TourType.PLANNED)
-    val tours = MutableStateFlow<Map<KomootClient.TourType, List<KomootClient.TourInfo>>>(emptyMap())
-    val email = MutableStateFlow("")
-    val password = MutableStateFlow("")
-    val message = MutableStateFlow<String?>(null)
-    val loading = MutableStateFlow(true)
     /** Stand der Uploads zu Komoot, z. B. „1 Fahrt wartet auf Upload“. */
     val syncStatus = MutableStateFlow<String?>(null)
+    /** Zählt fertige Uploads, damit „Past“ sich danach neu lädt. */
+    val uploads = MutableStateFlow(0)
     private var syncJob: Job? = null
 
-    init {
-        viewModelScope.launch {
-            session.value = store.session()
-            loading.value = false
-            if (session.value != null) loadTours()
-            syncPending()
-        }
-    }
+    init { syncPending() }
 
     /** Beim Zurückkehren auf den Startscreen (z. B. nach einer Fahrt) Uploads nachholen. */
     override fun onScreenShow(screen: SimpleLightScreen<Unit>) {
@@ -85,7 +78,7 @@ class HomeViewModel(
             val files = fileShare.list(TRACKS_DIR).filter { it.isFile }.map { it.name }
             val pending = pendingUploads(files, store.uploadedTracks())
             if (pending.isEmpty()) { syncStatus.value = null; return@launch }
-            val s = session.value
+            val s = store.session()
             if (s == null) { syncStatus.value = waiting(pending.size) + " – bitte anmelden"; return@launch }
 
             var done = 0
@@ -97,7 +90,7 @@ class HomeViewModel(
                     store.markUploaded(f)
                     done++
                 } catch (e: KomootClient.AuthException) {
-                    store.save(null); session.value = null
+                    store.save(null)
                     syncStatus.value = waiting(pending.size - done) + " – bitte neu anmelden"
                     return@launch
                 } catch (e: Exception) {
@@ -106,59 +99,16 @@ class HomeViewModel(
                 }
             }
             syncStatus.value = if (done == 1) "Fahrt bei Komoot gespeichert ✓" else "$done Fahrten bei Komoot gespeichert ✓"
-            // „Gefahren“ neu laden, damit die Fahrt dort erscheint
-            tours.value = tours.value - KomootClient.TourType.RECORDED
-            if (tab.value == KomootClient.TourType.RECORDED) loadTours()
+            uploads.value += done
         }
     }
 
     private fun waiting(n: Int) = if (n == 1) "1 Fahrt wartet auf Upload" else "$n Fahrten warten auf Upload"
 
-    fun login() = viewModelScope.launch {
-        if (email.value.isBlank() || password.value.isEmpty()) { message.value = "E-Mail und Passwort eingeben"; return@launch }
-        loading.value = true; message.value = null
-        try {
-            val s = client.login(email.value, password.value)
-            store.save(s)
-            password.value = ""
-            session.value = s
-            loadTours()
-            syncPending()
-        } catch (e: KomootClient.AuthException) {
-            message.value = "Anmeldung abgelehnt"
-        } catch (e: Exception) {
-            message.value = "Keine Verbindung"
-        } finally { loading.value = false }
-    }
-
-    fun selectTab(t: KomootClient.TourType) {
-        tab.value = t
-        message.value = null
-        if (tours.value[t] == null) loadTours()
-    }
-
-    fun loadTours() = viewModelScope.launch {
-        val s = session.value ?: return@launch
-        val type = tab.value
-        loading.value = true; message.value = null
-        try {
-            val list = client.tours(s, type)
-            tours.value = tours.value + (type to list)
-            if (list.isEmpty()) message.value = "Keine Touren gefunden"
-        } catch (e: KomootClient.AuthException) {
-            store.save(null); session.value = null; message.value = "Bitte neu anmelden"
-        } catch (e: Exception) {
-            message.value = "Keine Verbindung"
-        } finally { loading.value = false }
-    }
-
-    fun logout() = viewModelScope.launch {
-        store.save(null); session.value = null; tours.value = emptyMap()
-    }
-
     override fun onCleared() { client.close() }
 }
 
+/** Vier große Knöpfe: Rad, Wandern, gefahrene und geplante Touren. Einstellungen über das Zahnrad. */
 @InitialScreen
 class HomeScreen(sealedActivity: SealedLightActivity) : LightScreen<Unit, HomeViewModel>(sealedActivity) {
 
@@ -168,112 +118,59 @@ class HomeScreen(sealedActivity: SealedLightActivity) : LightScreen<Unit, HomeVi
     @Composable
     override fun Content() {
         val themeColors by LightThemeController.colors.collectAsState()
-        val session by viewModel.session.collectAsState()
-        val loading by viewModel.loading.collectAsState()
-        val message by viewModel.message.collectAsState()
         val sync by viewModel.syncStatus.collectAsState()
+        val gap = Arrangement.spacedBy(0.7f.gridUnitsAsDp())
 
         LightTheme(colors = themeColors) {
             Column(Modifier.fillMaxSize().background(LightThemeTokens.colors.background)) {
                 LightTopBar(
                     center = LightTopBarCenter.Text("Spur"),
-                    rightButton = if (session != null) LightBarButton.Text("Abmelden", onClick = { viewModel.logout() }) else null,
-                    modifier = Modifier.padding(bottom = 1f.gridUnitsAsDp()),
+                    rightButton = LightBarButton.LightIcon(
+                        icon = LightIcons.SETTINGS,
+                        onClick = { navigateTo<Unit>({ SettingsScreen(it) }) },
+                        contentDescription = "Einstellungen",
+                    ),
                 )
-                Column(Modifier.fillMaxSize().padding(horizontal = 1f.gridUnitsAsDp())) {
-                    // Aufzeichnen ohne Route geht immer – auch ohne Komoot-Anmeldung
-                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(32.dp)) {
-                        for (a in Activity.entries) LightText(
-                            "▶ ${a.label}", LightTextVariant.Heading,
-                            modifier = Modifier
-                                .lightClickable { navigateTo<Unit>({ NavScreen(it, null, a) }) }
-                                .padding(vertical = 12.dp),
-                        )
-                    }
-                    LightText("Freie Aufzeichnung ohne geplante Tour – wird danach bei Komoot gespeichert", LightTextVariant.Detail, lighten = true,
-                        modifier = Modifier.padding(bottom = if (sync == null) 24.dp else 8.dp))
-                    sync?.let {
-                        LightText(it, LightTextVariant.Detail,
-                            modifier = Modifier.lightClickable { viewModel.syncPending() }.padding(bottom = 24.dp))
-                    }
-                    message?.let {
-                        LightText(it, LightTextVariant.Detail, lighten = true, modifier = Modifier.padding(bottom = 12.dp))
-                    }
-                    when {
-                        loading && session == null -> LightText("…", LightTextVariant.Copy)
-                        session == null -> LoginForm()
-                        else -> TourList(loading)
-                    }
-                }
-            }
-        }
-    }
-
-    @Composable
-    private fun LoginForm() {
-        val email by viewModel.email.collectAsState()
-        val password by viewModel.password.collectAsState()
-        val loading by viewModel.loading.collectAsState()
-
-        LightTextField(
-            label = "E-Mail:", value = email, placeholder = "deine@mail.de",
-            onClick = { edit("E-Mail", email) { viewModel.email.value = it.trim() } },
-        )
-        Spacer(Modifier.height(16.dp))
-        LightTextField(
-            label = "Passwort:", value = "•".repeat(password.length), placeholder = "Passwort",
-            onClick = { edit("Passwort", "") { viewModel.password.value = it } },
-        )
-        Spacer(Modifier.height(32.dp))
-        LightText(
-            if (loading) "Anmelden…" else "Anmelden", LightTextVariant.Button,
-            modifier = Modifier.lightClickable(enabled = !loading) { viewModel.login() }.padding(vertical = 12.dp),
-        )
-        LightText(
-            "Das Passwort wird nicht gespeichert, nur ein Komoot-Token.",
-            LightTextVariant.Fine, lighten = true, modifier = Modifier.padding(top = 16.dp),
-        )
-    }
-
-    @Composable
-    private fun TourList(loading: Boolean) {
-        val all by viewModel.tours.collectAsState()
-        val tab by viewModel.tab.collectAsState()
-        val tours = all[tab].orEmpty()
-
-        Row(Modifier.fillMaxWidth().padding(bottom = 8.dp)) {
-            for (t in KomootClient.TourType.entries) {
-                LightText(
-                    if (t == KomootClient.TourType.PLANNED) "Geplant" else "Gefahren",
-                    LightTextVariant.Subheading,
-                    lighten = t != tab,
-                    underline = t == tab,
-                    modifier = Modifier.lightClickable { viewModel.selectTab(t) }.padding(end = 24.dp, top = 8.dp, bottom = 8.dp),
-                )
-            }
-        }
-        if (loading && tours.isEmpty()) LightText("Lade Touren…", LightTextVariant.Copy)
-        LazyColumn(Modifier.fillMaxWidth()) {
-            items(tours, key = { it.id }) { t ->
                 Column(
-                    Modifier.fillMaxWidth()
-                        .lightClickable {
-                            val s = viewModel.session.value ?: return@lightClickable
-                            navigateTo<Unit>({ NavScreen(it, TourRef(viewModel.client, s, t)) })
-                        }
-                        .padding(vertical = 12.dp)
+                    Modifier.weight(1f).fillMaxWidth().padding(horizontal = 1f.gridUnitsAsDp()).padding(top = 0.7f.gridUnitsAsDp()),
+                    verticalArrangement = gap,
                 ) {
-                    LightText(t.name, LightTextVariant.Copy, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    LightText(
-                        listOfNotNull(formatDate(t.date), "%.1f km".format(t.distanceM / 1000)).joinToString(" · "),
-                        LightTextVariant.Detail, lighten = true,
-                    )
+                    // Aufzeichnen ohne Route geht immer – auch ohne Komoot-Anmeldung
+                    Row(Modifier.weight(1f).fillMaxWidth(), horizontalArrangement = gap) {
+                        Tile("Bike", Pictogram.BIKE) { navigateTo<Unit>({ NavScreen(it, null, Activity.BIKE) }) }
+                        Tile("Hike", Pictogram.BOOT) { navigateTo<Unit>({ NavScreen(it, null, Activity.HIKE) }) }
+                    }
+                    Row(Modifier.weight(1f).fillMaxWidth(), horizontalArrangement = gap) {
+                        Tile("Past", Pictogram.ARCHIVE) { openTours(KomootClient.TourType.RECORDED) }
+                        Tile("Future", Pictogram.ROUTE) { openTours(KomootClient.TourType.PLANNED) }
+                    }
+                }
+                // Feste Höhe, damit die Knöpfe nicht springen, wenn die Zeile erscheint
+                Box(Modifier.fillMaxWidth().height(3f.gridUnitsAsDp()), contentAlignment = Alignment.Center) {
+                    sync?.let {
+                        LightText(it, LightTextVariant.Detail, lighten = true, maxLines = 1,
+                            modifier = Modifier.lightClickable { viewModel.syncPending() })
+                    }
                 }
             }
         }
     }
 
-    private fun edit(title: String, initial: String, onResult: (String) -> Unit) {
-        navigateTo<String>({ TextEditorScreen(it, title, initial) }) { result -> onResult(result) }
+    private fun openTours(type: KomootClient.TourType) {
+        navigateTo<Unit>({ ToursScreen(it, type, viewModel) })
+    }
+
+    @Composable
+    private fun RowScope.Tile(label: String, pictogram: Pictogram, onClick: () -> Unit) {
+        Column(
+            Modifier.weight(1f).fillMaxHeight()
+                .border(0.125f.gridUnitsAsDp(), LightThemeTokens.colors.content, RoundedCornerShape(0.7f.gridUnitsAsDp()))
+                .lightClickable(role = Role.Button, onClick = onClick),
+            verticalArrangement = Arrangement.spacedBy(0.6f.gridUnitsAsDp(), Alignment.CenterVertically),
+            horizontalAlignment = Alignment.CenterHorizontally,
+        ) {
+            PictogramView(pictogram, sizeUnits = 5.75f)
+            LightText(label, LightTextVariant.Copy)
+        }
     }
 }

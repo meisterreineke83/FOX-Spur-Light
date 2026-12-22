@@ -54,6 +54,19 @@ class AutoPauseTest {
     }
 
     @Test
+    fun bikePausesSoonerThanHike() {
+        fun pausedAfter(activity: Activity, s: Int): Boolean {
+            val a = AutoPause(activity.pauseRadiusM, activity.pauseAfterMs)
+            a.update(at(0.0, 0)); a.update(at(0.0, s))
+            return a.paused
+        }
+        assertFalse(pausedAfter(Activity.BIKE, 4))
+        assertTrue(pausedAfter(Activity.BIKE, 5))
+        assertFalse(pausedAfter(Activity.HIKE, 19))
+        assertTrue(pausedAfter(Activity.HIKE, 20))
+    }
+
+    @Test
     fun resetStartsOver() {
         val a = AutoPause()
         a.update(at(0.0, 0)); a.update(at(0.0, 20))

@@ -131,8 +131,8 @@ class NavViewModel(
     val recording = MutableStateFlow(false)
     val track = MutableStateFlow<List<Pt>>(emptyList())
     val trackDistanceM = MutableStateFlow(0.0)
-    /** Steht man 20 s still, pausiert die Aufzeichnung von selbst. */
-    private val autoPause = AutoPause(radiusM = activity.pauseRadiusM)
+    /** Steht man still (Rad 5 s, zu Fuß 20 s), pausiert die Aufzeichnung von selbst. */
+    private val autoPause = AutoPause(radiusM = activity.pauseRadiusM, stopAfterMs = activity.pauseAfterMs)
     val autoPaused = MutableStateFlow(false)
     /** Pause von Hand – bleibt, bis man auf „Weiter“ tippt. */
     val manualPaused = MutableStateFlow(false)

@@ -24,7 +24,7 @@ Das Repo enthält das komplette [Light SDK](https://github.com/lightphone/light-
   (geht auch ohne Komoot-Anmeldung). Bei geplanten Touren gilt die in Komoot geplante Sportart.
   Bestimmt Name („… Radtour“ / „… Wanderung“) und Sportart beim Upload.
 - **Pause von Hand**: „Pause“ / „Weiter“ unter der Karte
-- **Auto-Pause**: 20 s Stillstand (< 10 m Rad, < 4 m zu Fuß) pausiert die Aufzeichnung, weiterfahren setzt sie fort;
+- **Auto-Pause**: Stillstand (Rad 5 s / < 10 m, zu Fuß 20 s / < 4 m) pausiert die Aufzeichnung, weiterfahren setzt sie fort;
   Fahrzeit und Ø-Tempo zählen nur die Bewegung
 - Anmeldung mit Komoot-E-Mail + Passwort – gespeichert wird nur der Token
 - Touren getrennt nach **Future** (geplant) und **Past** (gefahren), mit Datum und Länge

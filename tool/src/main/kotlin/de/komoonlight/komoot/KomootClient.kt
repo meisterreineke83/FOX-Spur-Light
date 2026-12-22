@@ -15,6 +15,7 @@ import io.ktor.client.statement.bodyAsText
 import io.ktor.http.ContentType
 import io.ktor.http.HttpHeaders
 import io.ktor.http.content.TextContent
+import io.ktor.http.encodeURLParameter
 import io.ktor.http.encodeURLPathPart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -98,14 +99,18 @@ class KomootClient {
      */
     suspend fun uploadRecorded(s: Session, gpx: String, name: String, sport: String = "touringbicycle"): String =
         withContext(Dispatchers.IO) {
-            val res = http.post("https://api.komoot.de/v007/tours/?data_type=gpx") {
+            val res = http.post(uploadUrl(name, sport)) {
                 auth(s.userId, s.token)
                 header(HttpHeaders.Accept, "application/hal+json")
-                setBody(TextContent(gpx, ContentType("application", "gpx+xml")))
+                setBody(TextContent(gpx, ContentType.Application.OctetStream))
             }
-            check(res, "Hochladen")
+            // 401 = Token ungültig. Alles andere ist eine Antwort zu dieser Datei, kein Grund zum Abmelden.
+            if (res.status.value == 401) throw AuthException("Anmeldung abgelehnt")
+            if (res.status.value !in 200..299) throw KomootException(uploadError(res.status.value, res.bodyAsText()))
             val id = json.parseToJsonElement(res.bodyAsText()).jsonObject["id"]?.jsonPrimitive?.content
                 ?: throw KomootException("Upload ohne Tour-ID")
+
+            if (res.status.value == 202) return@withContext id // Komoot kennt die Fahrt schon, nichts ändern
 
             // Name/Sport sind kosmetisch – scheitert das, ist die Fahrt trotzdem gespeichert
             runCatching {
@@ -127,14 +132,6 @@ class KomootClient {
         header(HttpHeaders.Authorization, "Basic $b64")
     }
 
-    private suspend fun check(res: HttpResponse, what: String) {
-        when (res.status.value) {
-            in 200..299 -> Unit
-            401, 403 -> throw AuthException("Anmeldung abgelehnt")
-            else -> throw KomootException("$what fehlgeschlagen (${res.status.value}): ${res.bodyAsText().take(200)}")
-        }
-    }
-
     private suspend fun get(url: String, user: String, pass: String): JsonObject = withContext(Dispatchers.IO) {
         val res: HttpResponse = http.get(url) {
             auth(user, pass)
@@ -148,6 +145,20 @@ class KomootClient {
     }
 
     companion object {
+        /** Komoot erwartet Sportart und Name schon beim Hochladen. */
+        fun uploadUrl(name: String, sport: String): String =
+            "https://api.komoot.de/v007/tours/?data_type=gpx" +
+                "&sport=${sport.encodeURLParameter()}&name=${name.encodeURLParameter()}"
+
+        /** Kurzer, lesbarer Grund aus Komoots Fehlerantwort, z. B. „Komoot-Fehler 400: Invalid file“. */
+        fun uploadError(status: Int, body: String): String {
+            val reason = runCatching {
+                val o = Json.parseToJsonElement(body).jsonObject
+                o.str("message") ?: o.str("error")
+            }.getOrNull()?.takeIf { it.isNotBlank() }
+            return "Komoot-Fehler $status" + (reason?.let { ": ${it.take(80)}" } ?: "")
+        }
+
         /** Getrennt, damit es ohne Netzwerk testbar ist. */
         fun parseRoute(o: JsonObject): Route {
             val emb = o["_embedded"]?.jsonObject ?: throw KomootException("Keine Routendaten")

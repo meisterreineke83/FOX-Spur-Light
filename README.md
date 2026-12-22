@@ -97,9 +97,10 @@ tool/
 ## Upload zu Komoot
 
 `KomootClient.uploadRecorded` nutzt – wie der GPX-Import auf komoot.com – den inoffiziellen Endpunkt
-`POST /v007/tours/?data_type=gpx` und setzt danach Name und Sportart (`PATCH /v007/tours/{id}`).
+`POST /v007/tours/?data_type=gpx&sport=…&name=…` und setzt danach Name und Sportart (`PATCH /v007/tours/{id}`).
 Welche Dateien schon oben sind, merkt sich das Tool (DataStore); die GPX-Dateien bleiben zusätzlich
-lokal erhalten. Sportart ändern: Parameter `sport` (z. B. `racebike`, `mtb`, `e_touringbicycle`).
+lokal erhalten. Während der Fahrt wird alle 30 s zwischengespeichert. Lehnt Komoot eine Fahrt ab, steht
+der Grund unten auf dem Startscreen. Sportart ändern: Parameter `sport` (z. B. `racebike`, `mtb`, `e_touringbicycle`).
 
 ## Karte
 

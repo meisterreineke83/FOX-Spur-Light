@@ -54,6 +54,11 @@ class FormatTest {
     }
 
     @Test
+    fun namesSecondRideInSameMinute() {
+        assertEquals("21.10.2026, 17:45 Wanderung", uploadName("2026-10-21_17-45-2_hike.gpx"))
+    }
+
+    @Test
     fun mapsKomootSports() {
         assertEquals(Activity.HIKE, Activity.fromKomootSport("hike"))
         assertEquals(Activity.HIKE, Activity.fromKomootSport("mountaineering"))

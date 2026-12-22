@@ -69,13 +69,15 @@ import de.komoonlight.geo.tilesAlong
 import de.komoonlight.map.MAP_ATTRIBUTION
 import de.komoonlight.map.TileStore
 import de.komoonlight.ui.RouteView
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.merge
 import kotlinx.coroutines.launch
-import java.time.LocalDateTime
+import java.time.Instant
+import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 import kotlin.math.roundToInt
 import kotlin.time.Duration.Companion.milliseconds
@@ -97,6 +99,8 @@ class NavViewModel(
     private val voice: VoiceAnnouncer,
     private val store: Store,
     val tiles: TileStore,
+    /** Für den Startscreen: warum eine Fahrt leer blieb. */
+    private val notice: MutableStateFlow<String?>,
 ) : LightViewModel<Unit>() {
 
     /** Was der Screen gerade tut – bestimmt Kopfzeile und Knöpfe. */
@@ -136,6 +140,12 @@ class NavViewModel(
     /** Fahrtrichtung: aus der Navigation, sonst aus der eigenen Bewegung. */
     val heading = MutableStateFlow<Double?>(null)
     private var lastMoved: Pt? = null
+
+    /** Eine laufende Aufzeichnung und ihre Datei. */
+    private class Recording(val file: String, val stamp: String) { var written = 0 }
+    private var current: Recording? = null
+    private var lastAutoSave = 0L
+    private var recordingSince = 0L
 
     private var navigator: Navigator? = null
     private var gpsJob: Job? = null
@@ -235,7 +245,7 @@ class NavViewModel(
         position.value = null
         fitRoute(route.value)?.let { (c, radius) -> viewCenter.value = c; zoomM.value = radius }
         panned.value = false
-        message.value = saved?.let { "Fahrt gespeichert – wird zu Komoot hochgeladen" }
+        message.value = if (saved != null) "Fahrt gespeichert – wird zu Komoot hochgeladen" else nothingRecorded()
         mode.value = Mode.PREVIEW
     }
 
@@ -257,6 +267,7 @@ class NavViewModel(
             if (moving) {
                 track.value.lastOrNull()?.let { trackDistanceM.value += Geo.dist(it, p) }
                 track.value = track.value + p
+                autoSave()
             }
         }
         val nav = navigator?.takeIf { mode.value == Mode.NAVIGATE } ?: return
@@ -322,32 +333,70 @@ class NavViewModel(
     private fun resetRecording() {
         track.value = emptyList(); trackDistanceM.value = 0.0
         autoPause.reset(); autoPaused.value = false; movingMs.value = 0
+        current = null; lastAutoSave = System.currentTimeMillis(); recordingSince = lastAutoSave
+        notice.value = null
+    }
+
+    /** Datei der laufenden Aufzeichnung, benannt nach dem Start. Vorhandene Dateien werden nie überschrieben. */
+    private fun recordingFile(t: List<Pt>): Recording = current ?: run {
+        val start = Instant.ofEpochMilli(t.first().time ?: System.currentTimeMillis()).atZone(ZoneId.systemDefault())
+        val stamp = start.format(DateTimeFormatter.ofPattern("yyyy-MM-dd_HH-mm"))
+        // Kennung am Ende → richtige Sportart beim Upload
+        val file = generateSequence(1) { it + 1 }
+            .map { n -> "$stamp${if (n == 1) "" else "-$n"}_${activity.key}.gpx" }
+            .first { !fileShare.exists("$TRACKS_DIR/$it") }
+        Recording(file, stamp).also { current = it }
     }
 
     /** Schreibt den Track in den geteilten Ordner – im Tool Manager unter „Aufzeichnungen“. */
+    private fun write(r: Recording, t: List<Pt>) = synchronized(r) {
+        if (t.size <= r.written) return@synchronized // eine neuere Fassung ist schon gespeichert
+        fileShare.writeStream("$TRACKS_DIR/${r.file}") { out ->
+            val w = out.writer()
+            Gpx.write(w, "$title (${r.stamp})", t, type = if (activity == Activity.HIKE) "hiking" else "cycling")
+            w.flush()
+        }
+        r.written = t.size
+    }
+
+    /** Alle 30 s zwischenspeichern: Wird die App unterwegs beendet, bleibt die Fahrt erhalten. */
+    private fun autoSave() {
+        val t = track.value
+        val now = System.currentTimeMillis()
+        if (t.size < 2 || now - lastAutoSave < AUTO_SAVE_MS) return
+        lastAutoSave = now
+        val r = recordingFile(t)
+        viewModelScope.launch(Dispatchers.IO) { runCatching { write(r, t) } }
+    }
+
     private fun saveTrack(): String? {
         val t = track.value
         if (t.size < 2) return null
-        val stamp = LocalDateTime.now().format(DateTimeFormatter.ofPattern("yyyy-MM-dd_HH-mm"))
-        val file = "${stamp}_${activity.key}.gpx" // Kennung → richtige Sportart beim Upload
-        fileShare.write("$TRACKS_DIR/$file") {
-            Gpx.write(it, "$title ($stamp)", t, type = if (activity == Activity.HIKE) "hiking" else "cycling")
-        }
-        return file
+        val r = recordingFile(t)
+        write(r, t)
+        return r.file
     }
 
+    /** Grund, warum nichts gespeichert wurde – null, wenn man nur kurz hineingeschaut hat. */
+    private fun nothingRecorded(): String? =
+        if (System.currentTimeMillis() - recordingSince < 15_000) null
+        else "Nichts aufgezeichnet: " + (gpsInfo.value ?: "zu wenig GPS-Punkte")
+
     override fun onCleared() {
-        if (recording.value) saveTrack()
+        if (recording.value && saveTrack() == null) notice.value = nothingRecorded()
         voice.release()
         tiles.close()
     }
 }
+
+private const val AUTO_SAVE_MS = 30_000L
 
 class NavScreen(
     private val sealedActivity: SealedLightActivity,
     private val ref: TourRef?,
     /** Für Aufzeichnungen ohne Route; bei Touren gilt deren Sportart. */
     private val freeActivity: Activity = Activity.BIKE,
+    private val notice: MutableStateFlow<String?> = MutableStateFlow(null),
 ) : LightScreen<Unit, NavViewModel>(sealedActivity) {
 
     override val viewModelClass: Class<NavViewModel> get() = NavViewModel::class.java
@@ -357,6 +406,7 @@ class NavScreen(
             lightContext.fileShare, sealedActivity.vibrator,
             VoiceAnnouncer(DefaultLightAudio(sealedActivity)), Store(lightContext.dataStore),
             TileStore(lightContext.filesDir, "FOX-Spur-Light (Light Phone III; github.com/meisterreineke83/FOX-Spur-Light)"),
+            notice,
         )
 
     private var resumeCount by mutableIntStateOf(0)

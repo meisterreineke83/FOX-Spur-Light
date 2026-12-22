@@ -19,6 +19,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.style.TextAlign
 import androidx.datastore.core.DataStore
 import androidx.datastore.preferences.core.Preferences
 import androidx.lifecycle.viewModelScope
@@ -58,6 +59,8 @@ class HomeViewModel(
     val syncStatus = MutableStateFlow<String?>(null)
     /** Zählt fertige Uploads, damit „Past“ sich danach neu lädt. */
     val uploads = MutableStateFlow(0)
+    /** Hinweis nach einer Fahrt, bei der nichts aufgezeichnet wurde. */
+    val notice = MutableStateFlow<String?>(null)
     private var syncJob: Job? = null
 
     init { syncPending() }
@@ -82,6 +85,7 @@ class HomeViewModel(
             if (s == null) { syncStatus.value = waiting(pending.size) + " – bitte anmelden"; return@launch }
 
             var done = 0
+            var rejected: String? = null
             for (f in pending) {
                 syncStatus.value = "Lade Fahrt hoch… (${done + 1}/${pending.size})"
                 val gpx = fileShare.read("$TRACKS_DIR/$f") { it.readText() } ?: continue
@@ -93,13 +97,23 @@ class HomeViewModel(
                     store.save(null)
                     syncStatus.value = waiting(pending.size - done) + " – bitte neu anmelden"
                     return@launch
-                } catch (e: Exception) {
-                    syncStatus.value = waiting(pending.size - done) + " – kein Netz?"
+                } catch (e: KomootClient.KomootException) {
+                    rejected = e.message // liegt an dieser Fahrt – mit den übrigen weitermachen
+                } catch (e: kotlinx.coroutines.CancellationException) {
+                    throw e
+                } catch (e: java.io.IOException) {
+                    syncStatus.value = waiting(pending.size - done) + " – kein Netz"
                     return@launch
+                } catch (e: Exception) {
+                    rejected = "Fehler ${e.javaClass.simpleName}"
                 }
             }
-            syncStatus.value = if (done == 1) "Fahrt bei Komoot gespeichert ✓" else "$done Fahrten bei Komoot gespeichert ✓"
             uploads.value += done
+            if (done < pending.size) {
+                syncStatus.value = waiting(pending.size - done) + " – " + (rejected ?: "Datei nicht lesbar")
+                return@launch
+            }
+            syncStatus.value = if (done == 1) "Fahrt bei Komoot gespeichert ✓" else "$done Fahrten bei Komoot gespeichert ✓"
         }
     }
 
@@ -119,6 +133,7 @@ class HomeScreen(sealedActivity: SealedLightActivity) : LightScreen<Unit, HomeVi
     override fun Content() {
         val themeColors by LightThemeController.colors.collectAsState()
         val sync by viewModel.syncStatus.collectAsState()
+        val notice by viewModel.notice.collectAsState()
         val gap = Arrangement.spacedBy(0.7f.gridUnitsAsDp())
 
         LightTheme(colors = themeColors) {
@@ -137,8 +152,8 @@ class HomeScreen(sealedActivity: SealedLightActivity) : LightScreen<Unit, HomeVi
                 ) {
                     // Aufzeichnen ohne Route geht immer – auch ohne Komoot-Anmeldung
                     Row(Modifier.weight(1f).fillMaxWidth(), horizontalArrangement = gap) {
-                        Tile("Bike", Pictogram.BIKE) { navigateTo<Unit>({ NavScreen(it, null, Activity.BIKE) }) }
-                        Tile("Hike", Pictogram.BOOT) { navigateTo<Unit>({ NavScreen(it, null, Activity.HIKE) }) }
+                        Tile("Bike", Pictogram.BIKE) { navigateTo<Unit>({ NavScreen(it, null, Activity.BIKE, viewModel.notice) }) }
+                        Tile("Hike", Pictogram.BOOT) { navigateTo<Unit>({ NavScreen(it, null, Activity.HIKE, viewModel.notice) }) }
                     }
                     Row(Modifier.weight(1f).fillMaxWidth(), horizontalArrangement = gap) {
                         Tile("Past", Pictogram.ARCHIVE) { openTours(KomootClient.TourType.RECORDED) }
@@ -147,9 +162,10 @@ class HomeScreen(sealedActivity: SealedLightActivity) : LightScreen<Unit, HomeVi
                 }
                 // Feste Höhe, damit die Knöpfe nicht springen, wenn die Zeile erscheint
                 Box(Modifier.fillMaxWidth().height(3f.gridUnitsAsDp()), contentAlignment = Alignment.Center) {
-                    sync?.let {
-                        LightText(it, LightTextVariant.Detail, lighten = true, maxLines = 1,
-                            modifier = Modifier.lightClickable { viewModel.syncPending() })
+                    (notice ?: sync)?.let {
+                        LightText(it, LightTextVariant.Detail, lighten = true, maxLines = 2, align = TextAlign.Center,
+                            modifier = Modifier.padding(horizontal = 1f.gridUnitsAsDp())
+                                .lightClickable { if (notice != null) viewModel.notice.value = null else viewModel.syncPending() })
                     }
                 }
             }

@@ -131,9 +131,12 @@ class NavViewModel(
     val recording = MutableStateFlow(false)
     val track = MutableStateFlow<List<Pt>>(emptyList())
     val trackDistanceM = MutableStateFlow(0.0)
-    /** Steht man 5 s still, pausiert die Aufzeichnung von selbst. */
+    /** Steht man 20 s still, pausiert die Aufzeichnung von selbst. */
     private val autoPause = AutoPause(radiusM = activity.pauseRadiusM)
     val autoPaused = MutableStateFlow(false)
+    /** Pause von Hand – bleibt, bis man auf „Weiter“ tippt. */
+    val manualPaused = MutableStateFlow(false)
+    private var justResumed = false
     val movingMs = MutableStateFlow(0L)
     val voiceOn = MutableStateFlow(true)
     val mapOn = MutableStateFlow(true)
@@ -260,12 +263,14 @@ class NavViewModel(
         val prev = lastMoved
         if (prev == null) lastMoved = p
         else if (Geo.dist(prev, p) > 8) { heading.value = Geo.bearing(prev, p); lastMoved = p }
-        if (recording.value) {
+        if (recording.value && !manualPaused.value) {
             val moving = autoPause.update(p)
             autoPaused.value = autoPause.paused
             movingMs.value = autoPause.movingMs
             if (moving) {
-                track.value.lastOrNull()?.let { trackDistanceM.value += Geo.dist(it, p) }
+                // Was man während einer Pause von Hand zurücklegt, zählt nicht als gefahren
+                if (!justResumed) track.value.lastOrNull()?.let { trackDistanceM.value += Geo.dist(it, p) }
+                justResumed = false
                 track.value = track.value + p
                 autoSave()
             }
@@ -319,6 +324,15 @@ class NavViewModel(
 
     fun zoom(dir: Int) { zoomM.value = (zoomM.value * if (dir > 0) 0.5 else 2.0).coerceIn(75.0, 50_000.0) }
 
+    fun togglePause() {
+        if (!recording.value) return
+        if (manualPaused.value) {
+            autoPause.resume(); autoPaused.value = false
+            justResumed = true
+        }
+        manualPaused.value = !manualPaused.value
+    }
+
     fun toggleRecording() {
         if (recording.value) {
             recording.value = false
@@ -333,6 +347,7 @@ class NavViewModel(
     private fun resetRecording() {
         track.value = emptyList(); trackDistanceM.value = 0.0
         autoPause.reset(); autoPaused.value = false; movingMs.value = 0
+        manualPaused.value = false; justResumed = false
         current = null; lastAutoSave = System.currentTimeMillis(); recordingSince = lastAutoSave
         notice.value = null
     }
@@ -429,6 +444,7 @@ class NavScreen(
         val heading by viewModel.heading.collectAsState()
         val mode by viewModel.mode.collectAsState()
         val autoPaused by viewModel.autoPaused.collectAsState()
+        val manualPaused by viewModel.manualPaused.collectAsState()
         val movingMs by viewModel.movingMs.collectAsState()
         val viewCenter by viewModel.viewCenter.collectAsState()
         val following by viewModel.following.collectAsState()
@@ -459,8 +475,8 @@ class NavScreen(
                 )
 
                 when (mode) {
-                    Mode.FREE_RIDE -> FreeRideHeader(pos, gpsInfo, message, rec, recDist, movingMs, autoPaused)
-                    Mode.NAVIGATE -> Header(status, pos, gpsInfo, message, rec, recDist, autoPaused)
+                    Mode.FREE_RIDE -> FreeRideHeader(pos, gpsInfo, message, rec, recDist, movingMs, autoPaused, manualPaused)
+                    Mode.NAVIGATE -> Header(status, pos, gpsInfo, message, rec, recDist, autoPaused || manualPaused)
                     Mode.PREVIEW, Mode.VIEW -> TourHeader(message)
                 }
 
@@ -498,6 +514,10 @@ class NavScreen(
                     LightText(
                         if (mapOn) "Karte" else "Karte aus", LightTextVariant.Button, lighten = !mapOn,
                         modifier = Modifier.lightClickable { viewModel.toggleMap() }.padding(8.dp),
+                    )
+                    if (rec && mode.usesGps) LightText(
+                        if (manualPaused) "Weiter" else "Pause", LightTextVariant.Button,
+                        modifier = Modifier.lightClickable { viewModel.togglePause() }.padding(8.dp),
                     )
                     when (mode) {
                         Mode.FREE_RIDE -> LightText(
@@ -574,7 +594,7 @@ class NavScreen(
     }
 
     @Composable
-    private fun FreeRideHeader(pos: Pt?, gpsInfo: String?, message: String?, rec: Boolean, distM: Double, ms: Long, autoPaused: Boolean) {
+    private fun FreeRideHeader(pos: Pt?, gpsInfo: String?, message: String?, rec: Boolean, distM: Double, ms: Long, autoPaused: Boolean, manualPaused: Boolean) {
         Column(Modifier.fillMaxWidth().padding(horizontal = 1f.gridUnitsAsDp(), vertical = 8.dp)) {
             when {
                 pos == null -> LightText("Warte auf GPS…", LightTextVariant.Heading)
@@ -589,7 +609,8 @@ class NavScreen(
             }
             when {
                 !rec && pos != null -> LightText("Gestoppt", LightTextVariant.Detail, lighten = true)
-                rec && autoPaused -> LightText("Pause – Aufzeichnung läuft weiter, sobald du fährst", LightTextVariant.Detail, lighten = true)
+                rec && manualPaused -> LightText("Pause – mit „Weiter“ geht es weiter", LightTextVariant.Detail, lighten = true)
+                rec && autoPaused -> LightText("Pause – Aufzeichnung läuft weiter, sobald du dich bewegst", LightTextVariant.Detail, lighten = true)
             }
             gpsInfo?.let { LightText(it, LightTextVariant.Detail, lighten = true) }
             message?.let { LightText(it, LightTextVariant.Fine, lighten = true) }

@@ -22,12 +22,12 @@ class AutoPauseTest {
     }
 
     @Test
-    fun pausesAfterFiveSecondsStandingAndResumes() {
+    fun pausesAfterTwentySecondsStandingAndResumes() {
         val a = AutoPause()
         a.update(at(0.0, 0)); a.update(at(20.0, 2))       // fährt
         assertTrue(a.update(at(22.0, 4)))                // hält an …
-        assertTrue(a.update(at(23.0, 6)))                // 2 s – noch nicht
-        assertFalse(a.update(at(21.0, 10)))              // 6 s am selben Fleck → Pause
+        assertTrue(a.update(at(23.0, 20)))               // 18 s – noch nicht
+        assertFalse(a.update(at(21.0, 24)))              // 22 s am selben Fleck → Pause
         assertTrue(a.paused)
         assertFalse(a.update(at(24.0, 40)))              // GPS-Rauschen hält die Pause
         assertTrue(a.update(at(60.0, 42)))               // fährt weiter
@@ -38,16 +38,25 @@ class AutoPauseTest {
     fun pauseTimeIsNotCounted() {
         val a = AutoPause()
         a.update(at(0.0, 0)); a.update(at(20.0, 2))       // 2 s Fahrt
-        a.update(at(21.0, 4)); a.update(at(21.0, 8))      // Stopp → Pause ab 8 s
+        a.update(at(21.0, 4)); a.update(at(21.0, 24))     // Stopp → Pause ab 24 s
         a.update(at(21.0, 300))                          // 5 Minuten Pause
         a.update(at(50.0, 302))                          // weiter
-        assertTrue(a.movingMs < 15_000, "Bewegungszeit ${a.movingMs} ms")
+        assertEquals(2_000, a.movingMs)                  // weder Warten noch Pause zählen
+    }
+
+    @Test
+    fun manualPauseGapIsNotCounted() {
+        val a = AutoPause()
+        a.update(at(0.0, 0)); a.update(at(20.0, 2))
+        a.resume()                                       // „Weiter“ nach langer Pause
+        assertTrue(a.update(at(500.0, 900))); a.update(at(520.0, 902))
+        assertEquals(4_000, a.movingMs)
     }
 
     @Test
     fun resetStartsOver() {
         val a = AutoPause()
-        a.update(at(0.0, 0)); a.update(at(0.0, 10))
+        a.update(at(0.0, 0)); a.update(at(0.0, 20))
         assertTrue(a.paused)
         a.reset()
         assertFalse(a.paused)

@@ -144,9 +144,9 @@ Am bequemsten per WLAN über den Tool Manager im Entwicklermodus
 
 ## Geplant
 
-- [ ] **Navigation bei ausgeschaltetem Display** – LightOS erlaubt Tools keinen eigenen
-      Hintergrunddienst. Ansatz: die erlaubte Fähigkeit `detached-audio` (läuft als
-      Vordergrund-Dienst im Tool-Prozess) hält die Navigation am Leben.
+- [x] **Aufzeichnen und Navigieren bei ausgeschaltetem Display** (v0.14) über die erlaubte Fähigkeit
+      `detached-audio`: Während der Aufzeichnung läuft Stille in Schleife und hält Spur wach.
+      Startet man danach Musik, verdrängt sie den Dienst; Spur zeigt dann einen Hinweis.
 - [x] Sprachansagen (v0.2)
 - [ ] **Display 50 m vor Abzweigung einschalten** (`NavEvent.Approaching`) – braucht einen
       Weg, das Display aus dem Tool zu wecken; im SDK noch nicht vorgesehen.

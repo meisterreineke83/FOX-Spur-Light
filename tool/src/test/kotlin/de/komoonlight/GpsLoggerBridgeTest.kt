@@ -28,7 +28,7 @@ class GpsLoggerBridgeTest {
     @Test
     fun latePointsAreNotUsedAsPosition() {
         val e = parseGpsLoggerRequest("GET /fix?lat=1&lon=2&ts=${(now - 120_000) / 1000} HTTP/1.1", now)
-        assertIs<GpsEvent.Waiting>(e)
+        assertIs<GpsEvent.Late>(e); assertEquals(now - 120_000, e.pt.time)
     }
 
     @Test

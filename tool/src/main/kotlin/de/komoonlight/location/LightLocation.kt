@@ -19,6 +19,8 @@ import kotlin.time.Duration.Companion.seconds
 sealed interface GpsEvent {
     /** Neue Position von LightOS mit ihrer Genauigkeit in Metern. */
     data class Fix(val pt: Pt, val accuracyM: Double) : GpsEvent
+    /** Verspätet nachgelieferter Punkt: nur für die Aufzeichnung, nicht als aktuelle Position. */
+    data class Late(val pt: Pt, val accuracyM: Double) : GpsEvent
     /** Kein neuer brauchbarer Fix – [reason] erklärt kurz, warum (für die Anzeige). */
     data class Waiting(val reason: String) : GpsEvent
 }

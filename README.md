@@ -64,7 +64,7 @@ Unterwegs: erst in GPS Logger **Start**, dann Spur öffnen. Danach in GPS Logger
 Kommen Punkte, verschwindet „Warte auf GPS…“. Liefert LightOS später selbst GPS, hat das Vorrang.
 
 Grenze: GPS Logger hält Punkte ohne Datenverbindung (Funkloch) teils zurück und schickt sie später;
-Spur verwirft Punkte, die älter als 30 s ankommen, damit die Navigation nicht springt.
+Spur sortiert sie dann zeitlich in die Aufzeichnung ein. Für die Navigation zählen nur Punkte, die höchstens 30 s alt sind.
 
 ## Code
 

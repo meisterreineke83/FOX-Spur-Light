@@ -13,9 +13,11 @@ enum class Activity(
     val komootSport: String,
     /** Auto-Pause: so weit darf man sich im Stand bewegen (GPS-Rauschen). Zu Fuß kleiner, weil langsamer. */
     val pauseRadiusM: Double,
+    /** Auto-Pause: so lange muss man stehen. Zu Fuß länger, weil man langsamer ist und öfter kurz anhält. */
+    val pauseAfterMs: Long,
 ) {
-    BIKE("bike", "Rad", "Radtour", "touringbicycle", pauseRadiusM = 10.0),
-    HIKE("hike", "Wandern", "Wanderung", "hike", pauseRadiusM = 4.0);
+    BIKE("bike", "Rad", "Radtour", "touringbicycle", pauseRadiusM = 10.0, pauseAfterMs = 5_000),
+    HIKE("hike", "Wandern", "Wanderung", "hike", pauseRadiusM = 4.0, pauseAfterMs = 20_000);
 
     companion object {
         /** Komoot-Sportart einer geplanten Tour → Aktivität. */

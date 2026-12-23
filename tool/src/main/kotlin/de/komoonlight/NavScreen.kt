@@ -69,13 +69,15 @@ import de.komoonlight.geo.tilesAlong
 import de.komoonlight.map.MAP_ATTRIBUTION
 import de.komoonlight.map.TileStore
 import de.komoonlight.ui.RouteView
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.merge
 import kotlinx.coroutines.launch
-import java.time.LocalDateTime
+import java.time.Instant
+import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 import kotlin.math.roundToInt
 import kotlin.time.Duration.Companion.milliseconds
@@ -97,6 +99,8 @@ class NavViewModel(
     private val voice: VoiceAnnouncer,
     private val store: Store,
     val tiles: TileStore,
+    /** Für den Startscreen: warum eine Fahrt leer blieb. */
+    private val notice: MutableStateFlow<String?>,
 ) : LightViewModel<Unit>() {
 
     /** Was der Screen gerade tut – bestimmt Kopfzeile und Knöpfe. */
@@ -127,15 +131,24 @@ class NavViewModel(
     val recording = MutableStateFlow(false)
     val track = MutableStateFlow<List<Pt>>(emptyList())
     val trackDistanceM = MutableStateFlow(0.0)
-    /** Steht man 5 s still, pausiert die Aufzeichnung von selbst. */
-    private val autoPause = AutoPause(radiusM = activity.pauseRadiusM)
+    /** Steht man still (Rad 5 s, zu Fuß 20 s), pausiert die Aufzeichnung von selbst. */
+    private val autoPause = AutoPause(radiusM = activity.pauseRadiusM, stopAfterMs = activity.pauseAfterMs)
     val autoPaused = MutableStateFlow(false)
+    /** Pause von Hand – bleibt, bis man auf „Weiter“ tippt. */
+    val manualPaused = MutableStateFlow(false)
+    private var justResumed = false
     val movingMs = MutableStateFlow(0L)
     val voiceOn = MutableStateFlow(true)
     val mapOn = MutableStateFlow(true)
     /** Fahrtrichtung: aus der Navigation, sonst aus der eigenen Bewegung. */
     val heading = MutableStateFlow<Double?>(null)
     private var lastMoved: Pt? = null
+
+    /** Eine laufende Aufzeichnung und ihre Datei. */
+    private class Recording(val file: String, val stamp: String) { var written = 0 }
+    private var current: Recording? = null
+    private var lastAutoSave = 0L
+    private var recordingSince = 0L
 
     private var navigator: Navigator? = null
     private var gpsJob: Job? = null
@@ -235,7 +248,7 @@ class NavViewModel(
         position.value = null
         fitRoute(route.value)?.let { (c, radius) -> viewCenter.value = c; zoomM.value = radius }
         panned.value = false
-        message.value = saved?.let { "Fahrt gespeichert – wird zu Komoot hochgeladen" }
+        message.value = if (saved != null) "Fahrt gespeichert – wird zu Komoot hochgeladen" else nothingRecorded()
         mode.value = Mode.PREVIEW
     }
 
@@ -250,13 +263,16 @@ class NavViewModel(
         val prev = lastMoved
         if (prev == null) lastMoved = p
         else if (Geo.dist(prev, p) > 8) { heading.value = Geo.bearing(prev, p); lastMoved = p }
-        if (recording.value) {
+        if (recording.value && !manualPaused.value) {
             val moving = autoPause.update(p)
             autoPaused.value = autoPause.paused
             movingMs.value = autoPause.movingMs
             if (moving) {
-                track.value.lastOrNull()?.let { trackDistanceM.value += Geo.dist(it, p) }
+                // Was man während einer Pause von Hand zurücklegt, zählt nicht als gefahren
+                if (!justResumed) track.value.lastOrNull()?.let { trackDistanceM.value += Geo.dist(it, p) }
+                justResumed = false
                 track.value = track.value + p
+                autoSave()
             }
         }
         val nav = navigator?.takeIf { mode.value == Mode.NAVIGATE } ?: return
@@ -308,6 +324,15 @@ class NavViewModel(
 
     fun zoom(dir: Int) { zoomM.value = (zoomM.value * if (dir > 0) 0.5 else 2.0).coerceIn(75.0, 50_000.0) }
 
+    fun togglePause() {
+        if (!recording.value) return
+        if (manualPaused.value) {
+            autoPause.resume(); autoPaused.value = false
+            justResumed = true
+        }
+        manualPaused.value = !manualPaused.value
+    }
+
     fun toggleRecording() {
         if (recording.value) {
             recording.value = false
@@ -322,32 +347,71 @@ class NavViewModel(
     private fun resetRecording() {
         track.value = emptyList(); trackDistanceM.value = 0.0
         autoPause.reset(); autoPaused.value = false; movingMs.value = 0
+        manualPaused.value = false; justResumed = false
+        current = null; lastAutoSave = System.currentTimeMillis(); recordingSince = lastAutoSave
+        notice.value = null
+    }
+
+    /** Datei der laufenden Aufzeichnung, benannt nach dem Start. Vorhandene Dateien werden nie überschrieben. */
+    private fun recordingFile(t: List<Pt>): Recording = current ?: run {
+        val start = Instant.ofEpochMilli(t.first().time ?: System.currentTimeMillis()).atZone(ZoneId.systemDefault())
+        val stamp = start.format(DateTimeFormatter.ofPattern("yyyy-MM-dd_HH-mm"))
+        // Kennung am Ende → richtige Sportart beim Upload
+        val file = generateSequence(1) { it + 1 }
+            .map { n -> "$stamp${if (n == 1) "" else "-$n"}_${activity.key}.gpx" }
+            .first { !fileShare.exists("$TRACKS_DIR/$it") }
+        Recording(file, stamp).also { current = it }
     }
 
     /** Schreibt den Track in den geteilten Ordner – im Tool Manager unter „Aufzeichnungen“. */
+    private fun write(r: Recording, t: List<Pt>) = synchronized(r) {
+        if (t.size <= r.written) return@synchronized // eine neuere Fassung ist schon gespeichert
+        fileShare.writeStream("$TRACKS_DIR/${r.file}") { out ->
+            val w = out.writer()
+            Gpx.write(w, "$title (${r.stamp})", t, type = if (activity == Activity.HIKE) "hiking" else "cycling")
+            w.flush()
+        }
+        r.written = t.size
+    }
+
+    /** Alle 30 s zwischenspeichern: Wird die App unterwegs beendet, bleibt die Fahrt erhalten. */
+    private fun autoSave() {
+        val t = track.value
+        val now = System.currentTimeMillis()
+        if (t.size < 2 || now - lastAutoSave < AUTO_SAVE_MS) return
+        lastAutoSave = now
+        val r = recordingFile(t)
+        viewModelScope.launch(Dispatchers.IO) { runCatching { write(r, t) } }
+    }
+
     private fun saveTrack(): String? {
         val t = track.value
         if (t.size < 2) return null
-        val stamp = LocalDateTime.now().format(DateTimeFormatter.ofPattern("yyyy-MM-dd_HH-mm"))
-        val file = "${stamp}_${activity.key}.gpx" // Kennung → richtige Sportart beim Upload
-        fileShare.write("$TRACKS_DIR/$file") {
-            Gpx.write(it, "$title ($stamp)", t, type = if (activity == Activity.HIKE) "hiking" else "cycling")
-        }
-        return file
+        val r = recordingFile(t)
+        write(r, t)
+        return r.file
     }
 
+    /** Grund, warum nichts gespeichert wurde – null, wenn man nur kurz hineingeschaut hat. */
+    private fun nothingRecorded(): String? =
+        if (System.currentTimeMillis() - recordingSince < 15_000) null
+        else "Nichts aufgezeichnet: " + (gpsInfo.value ?: "zu wenig GPS-Punkte")
+
     override fun onCleared() {
-        if (recording.value) saveTrack()
+        if (recording.value && saveTrack() == null) notice.value = nothingRecorded()
         voice.release()
         tiles.close()
     }
 }
+
+private const val AUTO_SAVE_MS = 30_000L
 
 class NavScreen(
     private val sealedActivity: SealedLightActivity,
     private val ref: TourRef?,
     /** Für Aufzeichnungen ohne Route; bei Touren gilt deren Sportart. */
     private val freeActivity: Activity = Activity.BIKE,
+    private val notice: MutableStateFlow<String?> = MutableStateFlow(null),
 ) : LightScreen<Unit, NavViewModel>(sealedActivity) {
 
     override val viewModelClass: Class<NavViewModel> get() = NavViewModel::class.java
@@ -357,6 +421,7 @@ class NavScreen(
             lightContext.fileShare, sealedActivity.vibrator,
             VoiceAnnouncer(DefaultLightAudio(sealedActivity)), Store(lightContext.dataStore),
             TileStore(lightContext.filesDir, "FOX-Spur-Light (Light Phone III; github.com/meisterreineke83/FOX-Spur-Light)"),
+            notice,
         )
 
     private var resumeCount by mutableIntStateOf(0)
@@ -379,6 +444,7 @@ class NavScreen(
         val heading by viewModel.heading.collectAsState()
         val mode by viewModel.mode.collectAsState()
         val autoPaused by viewModel.autoPaused.collectAsState()
+        val manualPaused by viewModel.manualPaused.collectAsState()
         val movingMs by viewModel.movingMs.collectAsState()
         val viewCenter by viewModel.viewCenter.collectAsState()
         val following by viewModel.following.collectAsState()
@@ -409,8 +475,8 @@ class NavScreen(
                 )
 
                 when (mode) {
-                    Mode.FREE_RIDE -> FreeRideHeader(pos, gpsInfo, message, rec, recDist, movingMs, autoPaused)
-                    Mode.NAVIGATE -> Header(status, pos, gpsInfo, message, rec, recDist, autoPaused)
+                    Mode.FREE_RIDE -> FreeRideHeader(pos, gpsInfo, message, rec, recDist, movingMs, autoPaused, manualPaused)
+                    Mode.NAVIGATE -> Header(status, pos, gpsInfo, message, rec, recDist, autoPaused || manualPaused)
                     Mode.PREVIEW, Mode.VIEW -> TourHeader(message)
                 }
 
@@ -448,6 +514,10 @@ class NavScreen(
                     LightText(
                         if (mapOn) "Karte" else "Karte aus", LightTextVariant.Button, lighten = !mapOn,
                         modifier = Modifier.lightClickable { viewModel.toggleMap() }.padding(8.dp),
+                    )
+                    if (rec && mode.usesGps) LightText(
+                        if (manualPaused) "Weiter" else "Pause", LightTextVariant.Button,
+                        modifier = Modifier.lightClickable { viewModel.togglePause() }.padding(8.dp),
                     )
                     when (mode) {
                         Mode.FREE_RIDE -> LightText(
@@ -524,7 +594,7 @@ class NavScreen(
     }
 
     @Composable
-    private fun FreeRideHeader(pos: Pt?, gpsInfo: String?, message: String?, rec: Boolean, distM: Double, ms: Long, autoPaused: Boolean) {
+    private fun FreeRideHeader(pos: Pt?, gpsInfo: String?, message: String?, rec: Boolean, distM: Double, ms: Long, autoPaused: Boolean, manualPaused: Boolean) {
         Column(Modifier.fillMaxWidth().padding(horizontal = 1f.gridUnitsAsDp(), vertical = 8.dp)) {
             when {
                 pos == null -> LightText("Warte auf GPS…", LightTextVariant.Heading)
@@ -539,7 +609,8 @@ class NavScreen(
             }
             when {
                 !rec && pos != null -> LightText("Gestoppt", LightTextVariant.Detail, lighten = true)
-                rec && autoPaused -> LightText("Pause – Aufzeichnung läuft weiter, sobald du fährst", LightTextVariant.Detail, lighten = true)
+                rec && manualPaused -> LightText("Pause – mit „Weiter“ geht es weiter", LightTextVariant.Detail, lighten = true)
+                rec && autoPaused -> LightText("Pause – Aufzeichnung läuft weiter, sobald du dich bewegst", LightTextVariant.Detail, lighten = true)
             }
             gpsInfo?.let { LightText(it, LightTextVariant.Detail, lighten = true) }
             message?.let { LightText(it, LightTextVariant.Fine, lighten = true) }

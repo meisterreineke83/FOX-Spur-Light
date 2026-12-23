@@ -54,6 +54,7 @@ import de.komoonlight.geo.Geo
 import de.komoonlight.geo.Gpx
 import de.komoonlight.geo.Pt
 import de.komoonlight.komoot.KomootClient
+import de.komoonlight.location.GpsProbe
 import de.komoonlight.location.GpsEvent
 import de.komoonlight.location.gpsLoggerLocations
 import de.komoonlight.location.lightOsLocations
@@ -156,6 +157,9 @@ class NavViewModel(
     private var lastAutoSave = 0L
     private var recordingSince = 0L
 
+    private val probe = GpsProbe { ms ->
+        Instant.ofEpochMilli(ms).atZone(ZoneId.systemDefault()).format(DateTimeFormatter.ofPattern("HH:mm"))
+    }
     private var navigator: Navigator? = null
     private var gpsJob: Job? = null
     private var announcedStart = false
@@ -165,6 +169,15 @@ class NavViewModel(
             voiceOn.value = store.voiceEnabled()
             voice.enabled = voiceOn.value
             mapOn.value = store.mapEnabled()
+        }
+        if (ref == null || ref.tour.planned) viewModelScope.launch {
+            var n = 0
+            while (true) {
+                val now = System.currentTimeMillis()
+                probe.onTick(now)
+                if (++n % 5 == 0) probe.report(now).takeIf { it.isNotEmpty() }?.let { store.setGpsReport(it) }
+                delay(GpsProbe.TICK_MS)
+            }
         }
         viewModelScope.launch {
             // Nur während der Aufzeichnung wach bleiben, sonst kostet es unnötig Akku
@@ -207,6 +220,7 @@ class NavViewModel(
                     gpsLoggerLocations().map { false to it },
                 ).collect { (fromLightOs, e) ->
                     val now = System.currentTimeMillis()
+                    probe.onEvent(fromLightOs, e)
                     when (e) {
                         is GpsEvent.Fix -> {
                             if (fromLightOs) lastLightOsFix = now
@@ -304,6 +318,10 @@ class NavViewModel(
         trackDistanceM.value = LatePoints.length(merged, pauses)
         autoSave()
     }
+
+    /** Spur ist nicht mehr zu sehen (Display aus oder andere App). */
+    fun onHidden() { if (recording.value) probe.onHidden(System.currentTimeMillis()) }
+    fun onVisible() { probe.onVisible(System.currentTimeMillis()) }
 
     fun resumeBackground() = voice.resumeBackground()
 
@@ -450,7 +468,8 @@ class NavScreen(
         )
 
     private var resumeCount by mutableIntStateOf(0)
-    override fun willShow() { resumeCount++ }
+    override fun willShow() { resumeCount++; viewModel.onVisible() }
+    override fun onAppPause() { viewModel.onHidden() }
 
     @Composable
     override fun Content() {

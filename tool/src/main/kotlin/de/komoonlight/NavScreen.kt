@@ -54,6 +54,7 @@ import de.komoonlight.geo.Geo
 import de.komoonlight.geo.Gpx
 import de.komoonlight.geo.Pt
 import de.komoonlight.komoot.KomootClient
+import de.komoonlight.location.FixSelector
 import de.komoonlight.location.GpsProbe
 import de.komoonlight.location.GpsEvent
 import de.komoonlight.location.gpsLoggerLocations
@@ -160,6 +161,7 @@ class NavViewModel(
     private val probe = GpsProbe { ms ->
         Instant.ofEpochMilli(ms).atZone(ZoneId.systemDefault()).format(DateTimeFormatter.ofPattern("HH:mm"))
     }
+    private val selector = FixSelector(maxSpeedMs = if (activity == Activity.HIKE) 8.0 else 30.0, goodAccuracyM = GOOD_ACCURACY_M)
     private var navigator: Navigator? = null
     private var gpsJob: Job? = null
     private var announcedStart = false
@@ -175,7 +177,7 @@ class NavViewModel(
             while (true) {
                 val now = System.currentTimeMillis()
                 probe.onTick(now)
-                if (++n % 5 == 0) probe.report(now).takeIf { it.isNotEmpty() }?.let { store.setGpsReport(it) }
+                if (++n % 5 == 0) probe.report(now).takeIf { it.isNotEmpty() }?.let { store.setGpsReport("$it\n\nSprünge verworfen: ${selector.jumps}\nQuelle gewechselt: ${selector.switches}×") }
                 delay(GpsProbe.TICK_MS)
             }
         }
@@ -212,8 +214,7 @@ class NavViewModel(
         gpsJob = viewModelScope.launch {
             try {
                 // Zwei Quellen: LightOS selbst und – solange LightOS Spur blockiert – die App „GPS Logger“.
-                // LightOS hat Vorrang; Warte-Hinweise nur, solange von keiner Quelle Punkte kommen.
-                var lastLightOsFix = 0L
+                // Der FixSelector wählt eine davon aus; Warte-Hinweise nur, solange von keiner Quelle Punkte kommen.
                 var lastAnyFix = 0L
                 merge(
                     lightOsLocations().map { true to it },
@@ -221,18 +222,17 @@ class NavViewModel(
                 ).collect { (fromLightOs, e) ->
                     val now = System.currentTimeMillis()
                     probe.onEvent(fromLightOs, e)
-                    when (e) {
+                    if (e is GpsEvent.Fix) lastAnyFix = now
+                    when (val use = selector.select(fromLightOs, e, now)) {
+                        null -> Unit
                         is GpsEvent.Fix -> {
-                            if (fromLightOs) lastLightOsFix = now
-                            else if (now - lastLightOsFix < 10_000) return@collect
-                            lastAnyFix = now
-                            onPosition(e.pt, e.accuracyM)
+                            onPosition(use.pt, use.accuracyM)
                         }
-                        is GpsEvent.Late -> onLatePoint(e.pt, e.accuracyM)
+                        is GpsEvent.Late -> onLatePoint(use.pt, use.accuracyM)
                         is GpsEvent.Waiting -> if (now - lastAnyFix > 10_000) {
-                            gpsInfo.value = if (fromLightOs && "untrusted" in e.reason)
+                            gpsInfo.value = if (fromLightOs && "untrusted" in use.reason)
                                 "LightOS blockiert GPS – GPS Logger starten (siehe Anleitung)"
-                            else e.reason
+                            else use.reason
                         }
                     }
                 }
@@ -288,7 +288,9 @@ class NavViewModel(
         val prev = lastMoved
         if (prev == null) lastMoved = p
         else if (Geo.dist(prev, p) > 8) { heading.value = Geo.bearing(prev, p); lastMoved = p }
-        if (recording.value && !manualPaused.value) {
+        // Von LightOS gemerkte Position von vor dem Start und Punkte in falscher Reihenfolge nicht aufzeichnen
+        val inOrder = p.time?.let { t -> t >= recordingSince - 5_000 && t > (track.value.lastOrNull()?.time ?: 0L) } ?: true
+        if (recording.value && !manualPaused.value && inOrder) {
             val moving = autoPause.update(p)
             autoPaused.value = autoPause.paused
             movingMs.value = autoPause.movingMs

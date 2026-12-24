@@ -43,7 +43,7 @@ fun lightOsLocations(
             while (isActive) {
                 val r = callRemoteServiceMethod(LightServiceMethod.RequestLocationUpdates, Unit)
                 requestError = (r as? LightResult.Error)?.let { describe(it) }
-                // Klappt das Anmelden nicht, schnell erneut versuchen statt 30 s zu warten
+                // Klappt das Anmelden nicht, schnell erneut versuchen
                 // Die Zusage von LightOS gilt nur 30 s – rechtzeitig verlängern, sonst entstehen Lücken
                 delay(if (requestError == null) 10.seconds else 5.seconds)
             }

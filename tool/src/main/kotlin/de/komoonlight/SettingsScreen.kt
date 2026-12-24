@@ -36,7 +36,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.launch
 
 /** Muss zu versionName in lighttool.toml passen (prüft SettingsTest). */
-const val APP_VERSION = "0.14.0"
+const val APP_VERSION = "0.14.1"
 
 class SettingsViewModel(dataStore: DataStore<Preferences>) : LightViewModel<Unit>() {
     private val store = Store(dataStore)

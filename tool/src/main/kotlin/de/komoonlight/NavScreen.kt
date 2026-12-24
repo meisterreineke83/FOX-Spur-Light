@@ -54,12 +54,15 @@ import de.komoonlight.geo.Geo
 import de.komoonlight.geo.Gpx
 import de.komoonlight.geo.Pt
 import de.komoonlight.komoot.KomootClient
+import de.komoonlight.location.FixSelector
+import de.komoonlight.location.GpsProbe
 import de.komoonlight.location.GpsEvent
 import de.komoonlight.location.gpsLoggerLocations
 import de.komoonlight.location.lightOsLocations
 import de.komoonlight.nav.NavEvent
 import de.komoonlight.nav.NavStatus
 import de.komoonlight.nav.AutoPause
+import de.komoonlight.nav.LatePoints
 import de.komoonlight.nav.Navigator
 import de.komoonlight.nav.Turn
 import de.komoonlight.nav.VoiceAnnouncer
@@ -137,6 +140,11 @@ class NavViewModel(
     /** Pause von Hand – bleibt, bis man auf „Weiter“ tippt. */
     val manualPaused = MutableStateFlow(false)
     private var justResumed = false
+    /** Zeiträume der Pausen von Hand, für nachgelieferte Punkte. */
+    private val pauses = mutableListOf<LongRange>()
+    private var pausedSince = 0L
+    /** Hintergrunddienst wurde verdrängt – bei ausgeschaltetem Display würde nichts aufgezeichnet. */
+    val backgroundLost = voice.backgroundLost
     val movingMs = MutableStateFlow(0L)
     val voiceOn = MutableStateFlow(true)
     val mapOn = MutableStateFlow(true)
@@ -150,6 +158,10 @@ class NavViewModel(
     private var lastAutoSave = 0L
     private var recordingSince = 0L
 
+    private val probe = GpsProbe { ms ->
+        Instant.ofEpochMilli(ms).atZone(ZoneId.systemDefault()).format(DateTimeFormatter.ofPattern("HH:mm"))
+    }
+    private val selector = FixSelector(maxSpeedMs = if (activity == Activity.HIKE) 8.0 else 30.0, goodAccuracyM = GOOD_ACCURACY_M)
     private var navigator: Navigator? = null
     private var gpsJob: Job? = null
     private var announcedStart = false
@@ -159,6 +171,19 @@ class NavViewModel(
             voiceOn.value = store.voiceEnabled()
             voice.enabled = voiceOn.value
             mapOn.value = store.mapEnabled()
+        }
+        if (ref == null || ref.tour.planned) viewModelScope.launch {
+            var n = 0
+            while (true) {
+                val now = System.currentTimeMillis()
+                probe.onTick(now)
+                if (++n % 5 == 0) probe.report(now).takeIf { it.isNotEmpty() }?.let { store.setGpsReport("$it\n\nSprünge verworfen: ${selector.jumps}\nQuelle gewechselt: ${selector.switches}×") }
+                delay(GpsProbe.TICK_MS)
+            }
+        }
+        viewModelScope.launch {
+            // Nur während der Aufzeichnung wach bleiben, sonst kostet es unnötig Akku
+            if (store.backgroundEnabled()) recording.collect { if (it) voice.startBackground() else voice.stopBackground() }
         }
         if (ref != null) viewModelScope.launch {
             try {
@@ -189,25 +214,25 @@ class NavViewModel(
         gpsJob = viewModelScope.launch {
             try {
                 // Zwei Quellen: LightOS selbst und – solange LightOS Spur blockiert – die App „GPS Logger“.
-                // LightOS hat Vorrang; Warte-Hinweise nur, solange von keiner Quelle Punkte kommen.
-                var lastLightOsFix = 0L
+                // Der FixSelector wählt eine davon aus; Warte-Hinweise nur, solange von keiner Quelle Punkte kommen.
                 var lastAnyFix = 0L
                 merge(
                     lightOsLocations().map { true to it },
                     gpsLoggerLocations().map { false to it },
                 ).collect { (fromLightOs, e) ->
                     val now = System.currentTimeMillis()
-                    when (e) {
+                    probe.onEvent(fromLightOs, e)
+                    if (e is GpsEvent.Fix) lastAnyFix = now
+                    when (val use = selector.select(fromLightOs, e, now)) {
+                        null -> Unit
                         is GpsEvent.Fix -> {
-                            if (fromLightOs) lastLightOsFix = now
-                            else if (now - lastLightOsFix < 10_000) return@collect
-                            lastAnyFix = now
-                            onPosition(e.pt, e.accuracyM)
+                            onPosition(use.pt, use.accuracyM)
                         }
+                        is GpsEvent.Late -> onLatePoint(use.pt, use.accuracyM)
                         is GpsEvent.Waiting -> if (now - lastAnyFix > 10_000) {
-                            gpsInfo.value = if (fromLightOs && "untrusted" in e.reason)
+                            gpsInfo.value = if (fromLightOs && "untrusted" in use.reason)
                                 "LightOS blockiert GPS – GPS Logger starten (siehe Anleitung)"
-                            else e.reason
+                            else use.reason
                         }
                     }
                 }
@@ -263,7 +288,9 @@ class NavViewModel(
         val prev = lastMoved
         if (prev == null) lastMoved = p
         else if (Geo.dist(prev, p) > 8) { heading.value = Geo.bearing(prev, p); lastMoved = p }
-        if (recording.value && !manualPaused.value) {
+        // Von LightOS gemerkte Position von vor dem Start und Punkte in falscher Reihenfolge nicht aufzeichnen
+        val inOrder = p.time?.let { t -> t >= recordingSince - 5_000 && t > (track.value.lastOrNull()?.time ?: 0L) } ?: true
+        if (recording.value && !manualPaused.value && inOrder) {
             val moving = autoPause.update(p)
             autoPaused.value = autoPause.paused
             movingMs.value = autoPause.movingMs
@@ -282,6 +309,23 @@ class NavViewModel(
         heading.value = s.headingDeg
         events.forEach(::react)
     }
+
+    /** Nachgelieferter Punkt: schließt die Lücke im Track, ändert aber weder Position noch Navigation. */
+    private fun onLatePoint(p: Pt, accuracyM: Double) {
+        val t = p.time ?: return
+        if (!recording.value || accuracyM > GOOD_ACCURACY_M || t < recordingSince) return
+        if (pauses.any { t in it } || (manualPaused.value && t >= pausedSince)) return
+        val merged = LatePoints.insert(track.value, p, minMoveM = activity.pauseRadiusM) ?: return
+        track.value = merged
+        trackDistanceM.value = LatePoints.length(merged, pauses)
+        autoSave()
+    }
+
+    /** Spur ist nicht mehr zu sehen (Display aus oder andere App). */
+    fun onHidden() { if (recording.value) probe.onHidden(System.currentTimeMillis()) }
+    fun onVisible() { probe.onVisible(System.currentTimeMillis()) }
+
+    fun resumeBackground() = voice.resumeBackground()
 
     /** Sprachansage + kurze Vibration (falls der Ton aus ist oder nicht gehört wird). */
     private fun react(e: NavEvent) {
@@ -329,7 +373,8 @@ class NavViewModel(
         if (manualPaused.value) {
             autoPause.resume(); autoPaused.value = false
             justResumed = true
-        }
+            pauses += pausedSince..System.currentTimeMillis()
+        } else pausedSince = System.currentTimeMillis()
         manualPaused.value = !manualPaused.value
     }
 
@@ -347,7 +392,7 @@ class NavViewModel(
     private fun resetRecording() {
         track.value = emptyList(); trackDistanceM.value = 0.0
         autoPause.reset(); autoPaused.value = false; movingMs.value = 0
-        manualPaused.value = false; justResumed = false
+        manualPaused.value = false; justResumed = false; pauses.clear()
         current = null; lastAutoSave = System.currentTimeMillis(); recordingSince = lastAutoSave
         notice.value = null
     }
@@ -425,7 +470,8 @@ class NavScreen(
         )
 
     private var resumeCount by mutableIntStateOf(0)
-    override fun willShow() { resumeCount++ }
+    override fun willShow() { resumeCount++; viewModel.onVisible() }
+    override fun onAppPause() { viewModel.onHidden() }
 
     @Composable
     override fun Content() {
@@ -444,6 +490,7 @@ class NavScreen(
         val heading by viewModel.heading.collectAsState()
         val mode by viewModel.mode.collectAsState()
         val autoPaused by viewModel.autoPaused.collectAsState()
+        val backgroundLost by viewModel.backgroundLost.collectAsState()
         val manualPaused by viewModel.manualPaused.collectAsState()
         val movingMs by viewModel.movingMs.collectAsState()
         val viewCenter by viewModel.viewCenter.collectAsState()
@@ -506,6 +553,11 @@ class NavScreen(
                     )
                 }
 
+                if (rec && backgroundLost) LightText(
+                    "Display anlassen: Hintergrund ist aus – hier einschalten", LightTextVariant.Detail,
+                    modifier = Modifier.lightClickable { viewModel.resumeBackground() }
+                        .padding(horizontal = 1f.gridUnitsAsDp()).padding(top = 8.dp),
+                )
                 Row(
                     Modifier.fillMaxWidth().padding(horizontal = 1f.gridUnitsAsDp(), vertical = 8.dp),
                     horizontalArrangement = Arrangement.SpaceBetween,

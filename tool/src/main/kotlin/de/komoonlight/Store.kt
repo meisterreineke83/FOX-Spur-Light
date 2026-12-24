@@ -16,10 +16,20 @@ class Store(private val ds: DataStore<Preferences>) {
     private val name = stringPreferencesKey("komoot_name")
     private val voice = booleanPreferencesKey("voice_enabled")
     private val uploaded = stringSetPreferencesKey("uploaded_tracks")
+    private val report = stringPreferencesKey("gps_report")
+    private val background = booleanPreferencesKey("background_enabled")
     private val map = booleanPreferencesKey("map_enabled")
 
     suspend fun mapEnabled(): Boolean = ds.data.first()[map] ?: true
     suspend fun setMapEnabled(on: Boolean) { ds.edit { it[map] = on } }
+
+    /** Bei ausgeschaltetem Display weiter aufzeichnen. */
+    suspend fun backgroundEnabled(): Boolean = ds.data.first()[background] ?: true
+    suspend fun setBackgroundEnabled(on: Boolean) { ds.edit { it[background] = on } }
+
+    /** Protokoll der letzten Aufzeichnung im Hintergrund (Einstellungen → GPS-PROTOKOLL). */
+    suspend fun gpsReport(): String? = ds.data.first()[report]
+    suspend fun setGpsReport(text: String) { ds.edit { it[report] = text } }
 
     /** Dateinamen der Aufzeichnungen, die schon bei Komoot sind. */
     suspend fun uploadedTracks(): Set<String> = ds.data.first()[uploaded].orEmpty()

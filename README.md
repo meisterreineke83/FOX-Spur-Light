@@ -64,7 +64,7 @@ Unterwegs: erst in GPS Logger **Start**, dann Spur öffnen. Danach in GPS Logger
 Kommen Punkte, verschwindet „Warte auf GPS…“. Liefert LightOS später selbst GPS, hat das Vorrang.
 
 Grenze: GPS Logger hält Punkte ohne Datenverbindung (Funkloch) teils zurück und schickt sie später;
-Spur verwirft Punkte, die älter als 30 s ankommen, damit die Navigation nicht springt.
+Spur sortiert sie dann zeitlich in die Aufzeichnung ein. Für die Navigation zählen nur Punkte, die höchstens 30 s alt sind.
 
 ## Code
 
@@ -144,9 +144,9 @@ Am bequemsten per WLAN über den Tool Manager im Entwicklermodus
 
 ## Geplant
 
-- [ ] **Navigation bei ausgeschaltetem Display** – LightOS erlaubt Tools keinen eigenen
-      Hintergrunddienst. Ansatz: die erlaubte Fähigkeit `detached-audio` (läuft als
-      Vordergrund-Dienst im Tool-Prozess) hält die Navigation am Leben.
+- [x] **Aufzeichnen und Navigieren bei ausgeschaltetem Display** (v0.14) über die erlaubte Fähigkeit
+      `detached-audio`: Während der Aufzeichnung läuft Stille in Schleife und hält Spur wach.
+      Startet man danach Musik, verdrängt sie den Dienst; Spur zeigt dann einen Hinweis.
 - [x] Sprachansagen (v0.2)
 - [ ] **Display 50 m vor Abzweigung einschalten** (`NavEvent.Approaching`) – braucht einen
       Weg, das Display aus dem Tool zu wecken; im SDK noch nicht vorgesehen.

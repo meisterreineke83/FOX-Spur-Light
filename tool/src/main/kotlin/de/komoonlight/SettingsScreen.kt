@@ -22,6 +22,7 @@ import com.thelightphone.sdk.SealedLightActivity
 import com.thelightphone.sdk.SimpleLightScreen
 import com.thelightphone.sdk.ui.LightBarButton
 import com.thelightphone.sdk.ui.LightIcons
+import com.thelightphone.sdk.ui.LightScrollView
 import com.thelightphone.sdk.ui.LightText
 import com.thelightphone.sdk.ui.LightTextVariant
 import com.thelightphone.sdk.ui.LightTheme
@@ -35,13 +36,14 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.launch
 
 /** Muss zu versionName in lighttool.toml passen (prüft SettingsTest). */
-const val APP_VERSION = "0.13.1"
+const val APP_VERSION = "0.14.1"
 
 class SettingsViewModel(dataStore: DataStore<Preferences>) : LightViewModel<Unit>() {
     private val store = Store(dataStore)
 
     val map = MutableStateFlow(true)
     val voice = MutableStateFlow(true)
+    val background = MutableStateFlow(true)
     val loggedIn = MutableStateFlow(false)
 
     override fun onScreenShow(screen: SimpleLightScreen<Unit>) {
@@ -49,12 +51,14 @@ class SettingsViewModel(dataStore: DataStore<Preferences>) : LightViewModel<Unit
         viewModelScope.launch {
             map.value = store.mapEnabled()
             voice.value = store.voiceEnabled()
+            background.value = store.backgroundEnabled()
             loggedIn.value = store.session() != null
         }
     }
 
     fun toggleMap() { map.value = !map.value; viewModelScope.launch { store.setMapEnabled(map.value) } }
     fun toggleVoice() { voice.value = !voice.value; viewModelScope.launch { store.setVoiceEnabled(voice.value) } }
+    fun toggleBackground() { background.value = !background.value; viewModelScope.launch { store.setBackgroundEnabled(background.value) } }
     fun logout() = viewModelScope.launch { store.save(null); loggedIn.value = false }
 }
 
@@ -68,6 +72,7 @@ class SettingsScreen(sealedActivity: SealedLightActivity) : LightScreen<Unit, Se
         val themeColors by LightThemeController.colors.collectAsState()
         val map by viewModel.map.collectAsState()
         val voice by viewModel.voice.collectAsState()
+        val background by viewModel.background.collectAsState()
         val loggedIn by viewModel.loggedIn.collectAsState()
 
         LightTheme(colors = themeColors) {
@@ -79,9 +84,11 @@ class SettingsScreen(sealedActivity: SealedLightActivity) : LightScreen<Unit, Se
                 )
                 Setting("KARTE", if (map) "AN" else "AUS") { viewModel.toggleMap() }
                 Setting("ANSAGEN", if (voice) "AN" else "AUS") { viewModel.toggleVoice() }
+                Setting("HINTERGRUND", if (background) "AN" else "AUS") { viewModel.toggleBackground() }
                 Setting("KOMOOT", if (loggedIn) "ABMELDEN" else "ANMELDEN") {
                     if (loggedIn) viewModel.logout() else navigateTo<Unit>({ LoginScreen(it) })
                 }
+                Setting("GPS-PROTOKOLL", "ANSEHEN") { navigateTo<Unit>({ GpsReportScreen(it) }) }
                 Setting("VERSION", APP_VERSION, onClick = null)
             }
         }
@@ -99,6 +106,40 @@ class SettingsScreen(sealedActivity: SealedLightActivity) : LightScreen<Unit, Se
         ) {
             LightText(label, LightTextVariant.Copy)
             LightText(value, LightTextVariant.Copy, lighten = true)
+        }
+    }
+}
+
+class GpsReportViewModel(dataStore: DataStore<Preferences>) : LightViewModel<Unit>() {
+    val text = MutableStateFlow("")
+    init {
+        viewModelScope.launch {
+            text.value = Store(dataStore).gpsReport()
+                ?: "Noch nichts protokolliert. Starte eine Aufzeichnung und schalte das Display mindestens 20 Sekunden aus."
+        }
+    }
+}
+
+/** Was bei der letzten Aufzeichnung im Hintergrund passiert ist – zur Fehlersuche. */
+class GpsReportScreen(sealedActivity: SealedLightActivity) : LightScreen<Unit, GpsReportViewModel>(sealedActivity) {
+
+    override val viewModelClass: Class<GpsReportViewModel> get() = GpsReportViewModel::class.java
+    override fun createViewModel() = GpsReportViewModel(lightContext.dataStore)
+
+    @Composable
+    override fun Content() {
+        val themeColors by LightThemeController.colors.collectAsState()
+        val text by viewModel.text.collectAsState()
+        LightTheme(colors = themeColors) {
+            Column(Modifier.fillMaxSize().background(LightThemeTokens.colors.background)) {
+                LightTopBar(
+                    leftButton = LightBarButton.LightIcon(icon = LightIcons.BACK, onClick = { goBack() }),
+                    center = LightTopBarCenter.Text("GPS-Protokoll"),
+                )
+                LightScrollView(Modifier.weight(1f).fillMaxWidth()) {
+                    LightText(text, LightTextVariant.Detail, modifier = Modifier.padding(1f.gridUnitsAsDp()))
+                }
+            }
         }
     }
 }

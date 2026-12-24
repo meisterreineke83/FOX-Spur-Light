@@ -49,7 +49,7 @@ private fun handle(socket: Socket): GpsEvent? {
     // Rest der Kopfzeilen überlesen
     while (true) { val l = reader.readLine() ?: break; if (l.isEmpty()) break }
     val event = parseGpsLoggerRequest(requestLine, System.currentTimeMillis())
-    val body = if (event is GpsEvent.Fix) "ok" else "ignored"
+    val body = if (event is GpsEvent.Fix || event is GpsEvent.Late) "ok" else "ignored"
     socket.getOutputStream().apply {
         write("HTTP/1.1 200 OK\r\nContent-Type: text/plain\r\nContent-Length: ${body.length}\r\nConnection: close\r\n\r\n$body".toByteArray())
         flush()
@@ -59,8 +59,8 @@ private fun handle(socket: Socket): GpsEvent? {
 
 /**
  * Wertet eine Anfrage-Zeile wie `GET /fix?lat=..&lon=..&acc=..&ts=.. HTTP/1.1` aus.
- * Punkte, die GPS Logger verspätet nachliefert (älter als [maxAgeMs]), werden verworfen,
- * damit die Navigation nicht zurückspringt.
+ * Punkte, die GPS Logger verspätet nachliefert (älter als [maxAgeMs]), kommen als
+ * [GpsEvent.Late]: gut für den Track, aber nicht als Position – sonst spränge die Navigation zurück.
  */
 internal fun parseGpsLoggerRequest(requestLine: String, nowMs: Long, maxAgeMs: Long = 30_000): GpsEvent? {
     val target = requestLine.split(' ').getOrNull(1) ?: return null
@@ -77,6 +77,6 @@ internal fun parseGpsLoggerRequest(requestLine: String, nowMs: Long, maxAgeMs: L
     val alt = p["alt"]?.toDoubleOrNull()
     // %TIMESTAMP liefert Sekunden; Millisekunden werden auch erkannt
     val ts = p["ts"]?.toDoubleOrNull()?.let { if (it < 1e11) (it * 1000).toLong() else it.toLong() } ?: nowMs
-    if (nowMs - ts > maxAgeMs) return GpsEvent.Waiting("GPS Logger liefert verspätet nach")
+    if (nowMs - ts > maxAgeMs) return GpsEvent.Late(Pt(lat, lon, alt, ts), acc)
     return GpsEvent.Fix(Pt(lat, lon, alt, ts.coerceAtMost(nowMs)), acc)
 }

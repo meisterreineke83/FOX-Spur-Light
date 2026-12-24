@@ -19,6 +19,8 @@ import kotlin.time.Duration.Companion.seconds
 sealed interface GpsEvent {
     /** Neue Position von LightOS mit ihrer Genauigkeit in Metern. */
     data class Fix(val pt: Pt, val accuracyM: Double) : GpsEvent
+    /** Verspätet nachgelieferter Punkt: nur für die Aufzeichnung, nicht als aktuelle Position. */
+    data class Late(val pt: Pt, val accuracyM: Double) : GpsEvent
     /** Kein neuer brauchbarer Fix – [reason] erklärt kurz, warum (für die Anzeige). */
     data class Waiting(val reason: String) : GpsEvent
 }
@@ -41,8 +43,9 @@ fun lightOsLocations(
             while (isActive) {
                 val r = callRemoteServiceMethod(LightServiceMethod.RequestLocationUpdates, Unit)
                 requestError = (r as? LightResult.Error)?.let { describe(it) }
-                // Klappt das Anmelden nicht, schnell erneut versuchen statt 30 s zu warten
-                delay(if (requestError == null) 30.seconds else 5.seconds)
+                // Klappt das Anmelden nicht, schnell erneut versuchen
+                // Die Zusage von LightOS gilt nur 30 s – rechtzeitig verlängern, sonst entstehen Lücken
+                delay(if (requestError == null) 10.seconds else 5.seconds)
             }
         }
         var lastTs = 0L

@@ -16,6 +16,8 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -66,10 +68,13 @@ import de.komoonlight.nav.Turn
 import de.komoonlight.nav.VoiceAnnouncer
 import de.komoonlight.nav.VoicePrompts
 import de.komoonlight.geo.fitRoute
-import de.komoonlight.geo.tilesAlong
-import de.komoonlight.map.MAP_ATTRIBUTION
-import de.komoonlight.map.TileStore
-import de.komoonlight.ui.RouteView
+import de.komoonlight.ui.TopoMap
+import de.komoonlight.trails.SpurMap
+import de.komoonlight.trails.profileOf
+import de.komoonlight.trails.corridor.DownloadOutcome
+import de.komoonlight.trails.render.ProfileView
+import de.komoonlight.trails.track.TrackProfile
+import java.io.File
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -77,6 +82,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.merge
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import java.time.Instant
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
@@ -99,7 +105,7 @@ class NavViewModel(
     private val vibrator: LightVibrator,
     private val voice: VoiceAnnouncer,
     private val store: Store,
-    val tiles: TileStore,
+    private val filesDir: File,
     /** Für den Startscreen: warum eine Fahrt leer blieb. */
     private val notice: MutableStateFlow<String?>,
 ) : LightViewModel<Unit>() {
@@ -128,6 +134,13 @@ class NavViewModel(
     val message = MutableStateFlow<String?>(if (ref != null) "Lade Route…" else null)
     private val title = ref?.tour?.name ?: activity.tourName
     val zoomM = MutableStateFlow(300.0)
+    /** Route als Trails-Profil: Höhenprofil, Höhenmeter, Offline-Streifen. */
+    val profile = MutableStateFlow<TrackProfile?>(null)
+    /** Höhenprofil statt Karte zeigen. */
+    val showProfile = MutableStateFlow(false)
+    /** Stand der Offline-Karte dieser Tour (null = unbekannt/keine Tour). */
+    val offlineMissing = MutableStateFlow<Int?>(null)
+    val offlineEstimateBytes = MutableStateFlow(0L)
 
     val recording = MutableStateFlow(false)
     val track = MutableStateFlow<List<Pt>>(emptyList())
@@ -168,13 +181,14 @@ class NavViewModel(
             try {
                 val r = ref.client.route(ref.session, ref.tour.id)
                 route.value = r.points
+                profile.value = withContext(Dispatchers.Default) { profileOf(r.points) }
+                refreshCoverage()
                 turns = r.turns
                 fitRoute(r.points)?.let { (c, radius) -> viewCenter.value = c; zoomM.value = radius }
                 message.value = null
                 if (ref.tour.planned) {
                     // Kartenkacheln entlang der Route vorab laden → Karte auch ohne Netz
                     // OSM-Regeln: vorab weniger als 250 Kacheln ab Zoom 13
-                    if (mapOn.value) tiles.prefetch(tilesAlong(r.points, listOf(14, 15), limit = 200))
                     if (Navigator(r.points, r.turns).turns.isEmpty()) message.value = "Ohne Abbiegehinweise"
                 }
             } catch (e: KomootClient.AuthException) {
@@ -326,6 +340,22 @@ class NavViewModel(
             ?: run { following.value = true }
     }
 
+    /** Zwei-Finger-Zoom auf der Karte. */
+    fun setZoom(radiusM: Double) { zoomM.value = radiusM.coerceIn(75.0, 50_000.0) }
+
+    fun toggleProfile() { showProfile.value = !showProfile.value }
+
+    /** Wie viel vom Offline-Streifen um die Tour fehlt. */
+    fun refreshCoverage() {
+        val p = profile.value ?: return
+        if (ref?.tour?.planned != true) return
+        viewModelScope.launch {
+            val c = SpurMap.coverage(filesDir, p)
+            offlineMissing.value = c.missing.size
+            offlineEstimateBytes.value = c.nextBytesEstimate
+        }
+    }
+
     fun zoom(dir: Int) { zoomM.value = (zoomM.value * if (dir > 0) 0.5 else 2.0).coerceIn(75.0, 50_000.0) }
 
     fun togglePause() {
@@ -404,7 +434,6 @@ class NavViewModel(
     override fun onCleared() {
         if (recording.value && saveTrack() == null) notice.value = nothingRecorded()
         voice.release()
-        tiles.close()
     }
 }
 
@@ -424,7 +453,7 @@ class NavScreen(
             ref, ref?.let { Activity.fromKomootSport(it.tour.sport) } ?: freeActivity,
             lightContext.fileShare, sealedActivity.vibrator,
             VoiceAnnouncer(DefaultLightAudio(sealedActivity)), Store(lightContext.dataStore),
-            TileStore(lightContext.filesDir, "FOX-Spur-Light (Light Phone III; github.com/meisterreineke83/FOX-Spur-Light)"),
+            lightContext.filesDir,
             notice,
         )
 
@@ -454,7 +483,9 @@ class NavScreen(
         val viewCenter by viewModel.viewCenter.collectAsState()
         val following by viewModel.following.collectAsState()
         val panned by viewModel.panned.collectAsState()
-        val mapStatus by viewModel.tiles.status.collectAsState()
+        val offline by remember { SpurMap.offline(lightContext.filesDir) }.collectAsState()
+        val profile by viewModel.profile.collectAsState()
+        val showProfile by viewModel.showProfile.collectAsState()
 
         // GPS-Berechtigung über LightOS prüfen/anfragen, dann starten (nur freie Fahrt / Navigation)
         val permission = rememberPermissionRequestLauncher(Manifest.permission.ACCESS_FINE_LOCATION)
@@ -485,31 +516,41 @@ class NavScreen(
                 when (mode) {
                     Mode.FREE_RIDE -> FreeRideHeader(pos, gpsInfo, message, rec, recDist, movingMs, autoPaused, manualPaused)
                     Mode.NAVIGATE -> Header(status, pos, gpsInfo, message, rec, recDist, autoPaused || manualPaused)
-                    Mode.PREVIEW, Mode.VIEW -> TourHeader(message)
+                    Mode.PREVIEW, Mode.VIEW -> TourHeader(message, profile)
                 }
 
                 Box(Modifier.weight(1f).fillMaxWidth().clipToBounds()) {
-                    RouteView(
-                        route, track, pos,
+                    val prof = profile
+                    if (showProfile && prof != null) {
+                        // Höhenprofil (aus Trails); beim Navigieren mit der eigenen Position darauf
+                        val walked = status?.let { (prof.distanceM - it.remainingM).coerceAtLeast(0.0) }
+                        ProfileView(prof, reversed = false, walkedM = walked, modifier = Modifier.fillMaxSize())
+                    } else TopoMap(
+                        route = prof, track = track, position = pos,
                         center = if (mode.usesGps && following) null else viewCenter,
                         headingDeg = heading, radiusM = zoom,
-                        content = colors.content, background = colors.background,
-                        tiles = if (mapOn) viewModel.tiles else null,
-                        dark = colors.background.luminance() < 0.5f,
+                        mapOn = mapOn, dark = colors.background.luminance() < 0.5f,
+                        filesDir = lightContext.filesDir,
                         onPan = { viewModel.pan(it) },
+                        onZoom = { viewModel.setZoom(it) },
                     )
                     // Zoom als Knöpfe auf der Karte, rechts – passt immer aufs Display
                     Column(
                         Modifier.align(Alignment.CenterEnd).padding(end = 8.dp),
                         verticalArrangement = Arrangement.spacedBy(12.dp),
                     ) {
-                        ZoomButton(plus = true, colors.content, colors.background) { viewModel.zoom(+1) }
-                        ZoomButton(plus = false, colors.content, colors.background) { viewModel.zoom(-1) }
+                        // Berg-Knopf: Höhenprofil ein/aus (nur bei Touren mit Höhen)
+                        if (profile?.hasElevation == true) ProfileButton(showProfile, colors.content, colors.background) { viewModel.toggleProfile() }
+                        if (!showProfile) {
+                            ZoomButton(plus = true, colors.content, colors.background) { viewModel.zoom(+1) }
+                            ZoomButton(plus = false, colors.content, colors.background) { viewModel.zoom(-1) }
+                        }
                         // Nach dem Verschieben: zurück zur Position bzw. ganzen Route
-                        if (panned) CenterButton(colors.content, colors.background) { viewModel.recenter() }
+                        if (panned && !showProfile) CenterButton(colors.content, colors.background) { viewModel.recenter() }
                     }
-                    if (mapOn) LightText(
-                        mapStatus ?: MAP_ATTRIBUTION, LightTextVariant.Micro, lighten = mapStatus == null,
+                    if (mapOn && !showProfile) LightText(
+                        if (offline) "Kein Netz – Karte nur, soweit geladen" else SpurMap.ATTRIBUTION,
+                        LightTextVariant.Micro, lighten = !offline,
                         modifier = Modifier.align(Alignment.BottomStart).padding(4.dp),
                     )
                 }
@@ -588,16 +629,68 @@ class NavScreen(
 
     /** Vorschau einer geplanten bzw. Ansicht einer gefahrenen Tour. */
     @Composable
-    private fun TourHeader(message: String?) {
+    private fun TourHeader(message: String?, profile: TrackProfile?) {
         val t = ref?.tour ?: return
         Column(Modifier.fillMaxWidth().padding(horizontal = 1f.gridUnitsAsDp(), vertical = 8.dp)) {
             LightText(t.name, LightTextVariant.Subheading, maxLines = 2, overflow = TextOverflow.Ellipsis)
-            LightText("%.1f km".format(t.distanceM / 1000), LightTextVariant.Heading)
+            val climb = profile?.takeIf { it.hasElevation }?.let { " · ↑ %d m".format(it.gainM.toInt()) }.orEmpty()
+            LightText("%.1f km".format(t.distanceM / 1000) + climb, LightTextVariant.Heading)
             LightText(
                 listOfNotNull(formatDate(t.date), if (t.planned) "geplant" else "gefahren").joinToString(" · "),
                 LightTextVariant.Detail, lighten = true,
             )
             message?.let { LightText(it, LightTextVariant.Fine, lighten = true) }
+            if (t.planned && profile != null) OfflineLine(t.id, profile)
+        }
+    }
+
+    /** „Offline laden“: Kartenstreifen von etwa 2 km um die Tour aufs Phone holen (wie Trails). */
+    @Composable
+    private fun OfflineLine(tourId: String, profile: TrackProfile) {
+        val dl by SpurMap.state.collectAsState()
+        val missing by viewModel.offlineMissing.collectAsState()
+        val estimate by viewModel.offlineEstimateBytes.collectAsState()
+        val scope = rememberCoroutineScope()
+        LaunchedEffect(dl) { if (dl is SpurMap.State.Finished) viewModel.refreshCoverage() }
+        val start = { scope.launch { SpurMap.start(lightContext, tourId, profile) }; Unit }
+        val running = (dl as? SpurMap.State.Running)?.takeIf { it.tourId == tourId }
+        val finished = (dl as? SpurMap.State.Finished)?.takeIf { it.tourId == tourId }
+        val (text, onClick) = when {
+            running != null -> {
+                val p = running.progress
+                val pct = if (p != null && p.toFetch > 0) " ${p.fetched * 100 / p.toFetch} %" else ""
+                "Offline-Karte lädt…$pct · Stopp" to { SpurMap.stop(lightContext) }
+            }
+            missing == 0 -> "Offline-Karte: fertig" to null
+            finished?.outcome is DownloadOutcome.Failed ->
+                "Offline-Karte: Fehler – nochmal laden" to start
+            finished?.outcome is DownloadOutcome.Capped ->
+                "Offline-Karte: teilweise – weiter laden" to start
+            missing == null -> return
+            else -> "Offline laden · ca. %.0f MB (WLAN)".format(estimate / 1_000_000.0).replace("ca. 0 MB", "< 1 MB") to start
+        }
+        LightText(
+            text, LightTextVariant.Detail, lighten = onClick == null,
+            modifier = (if (onClick != null) Modifier.lightClickable(onClick = onClick) else Modifier).padding(vertical = 6.dp),
+        )
+    }
+
+    @Composable
+    private fun ProfileButton(on: Boolean, content: Color, background: Color, onClick: () -> Unit) {
+        // Berg-Symbol; gefüllt, solange das Profil gezeigt wird
+        Canvas(
+            Modifier.size(56.dp)
+                .background(if (on) content else background)
+                .border(2.dp, content)
+                .lightClickable(onClick = onClick)
+        ) {
+            val fg = if (on) background else content
+            val w = size.width; val h = size.height
+            val path = androidx.compose.ui.graphics.Path().apply {
+                moveTo(w * 0.15f, h * 0.75f); lineTo(w * 0.42f, h * 0.3f); lineTo(w * 0.58f, h * 0.55f)
+                lineTo(w * 0.68f, h * 0.42f); lineTo(w * 0.85f, h * 0.75f)
+            }
+            drawPath(path, fg, style = androidx.compose.ui.graphics.drawscope.Stroke(width = w * 0.07f))
         }
     }
 

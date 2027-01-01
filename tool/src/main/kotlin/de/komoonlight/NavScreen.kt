@@ -19,6 +19,7 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.keepScreenOn
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.foundation.layout.size
@@ -140,6 +141,8 @@ class NavViewModel(
     val movingMs = MutableStateFlow(0L)
     val voiceOn = MutableStateFlow(true)
     val mapOn = MutableStateFlow(true)
+    /** Display anlassen, solange GPS läuft (sonst pausiert LightOS das GPS → Lücken). */
+    val screenOn = MutableStateFlow(true)
     /** Fahrtrichtung: aus der Navigation, sonst aus der eigenen Bewegung. */
     val heading = MutableStateFlow<Double?>(null)
     private var lastMoved: Pt? = null
@@ -159,6 +162,7 @@ class NavViewModel(
             voiceOn.value = store.voiceEnabled()
             voice.enabled = voiceOn.value
             mapOn.value = store.mapEnabled()
+            screenOn.value = store.screenOnEnabled()
         }
         if (ref != null) viewModelScope.launch {
             try {
@@ -254,7 +258,7 @@ class NavViewModel(
 
     private fun onPosition(p: Pt, accuracyM: Double) {
         position.value = p
-        // Grobe Fixes zeigen die Position schon an, aufgezeichnet/navigiert wird erst ab ±30 m
+        // Grobe Fixes zeigen die Position schon an, aufgezeichnet/navigiert wird erst ab ±50 m (wie Trails)
         if (accuracyM > GOOD_ACCURACY_M) {
             gpsInfo.value = "Ungenau (±${accuracyM.toInt()} m) – Aufzeichnung startet bei ±${GOOD_ACCURACY_M.toInt()} m"
             return
@@ -441,6 +445,7 @@ class NavScreen(
         val recDist by viewModel.trackDistanceM.collectAsState()
         val voiceOn by viewModel.voiceOn.collectAsState()
         val mapOn by viewModel.mapOn.collectAsState()
+        val screenOn by viewModel.screenOn.collectAsState()
         val heading by viewModel.heading.collectAsState()
         val mode by viewModel.mode.collectAsState()
         val autoPaused by viewModel.autoPaused.collectAsState()
@@ -463,7 +468,10 @@ class NavScreen(
 
         LightTheme(colors = themeColors) {
             val colors = LightThemeTokens.colors
-            Column(Modifier.fillMaxSize().background(colors.background)) {
+            Column(
+                Modifier.fillMaxSize().background(colors.background)
+                    .then(if (screenOn && mode.usesGps) Modifier.keepScreenOn() else Modifier),
+            ) {
                 LightTopBar(
                     leftButton = LightBarButton.LightIcon(icon = LightIcons.BACK, onClick = { goBack() }),
                     // Langer Tourname kollidiert sonst mit „Ton an“ → steht unten im Kopf
@@ -650,7 +658,7 @@ class NavScreen(
 
 /** Zustände des Navigationsscreens. */
 /** Ab dieser Genauigkeit wird aufgezeichnet und navigiert. */
-private const val GOOD_ACCURACY_M = 30.0
+private const val GOOD_ACCURACY_M = 50.0
 
 enum class Mode(val usesGps: Boolean) {
     /** „Einfach losfahren“ – nur aufzeichnen. */

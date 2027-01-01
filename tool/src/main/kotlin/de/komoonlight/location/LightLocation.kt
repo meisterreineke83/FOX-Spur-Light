@@ -41,8 +41,8 @@ fun lightOsLocations(
             while (isActive) {
                 val r = callRemoteServiceMethod(LightServiceMethod.RequestLocationUpdates, Unit)
                 requestError = (r as? LightResult.Error)?.let { describe(it) }
-                // Klappt das Anmelden nicht, schnell erneut versuchen statt 30 s zu warten
-                delay(if (requestError == null) 30.seconds else 5.seconds)
+                // Alle 20 s erneuern (LightOS hält das GPS 1 min lang an), bei Fehlern nach 5 s
+                delay(if (requestError == null) 20.seconds else 5.seconds)
             }
         }
         var lastTs = 0L

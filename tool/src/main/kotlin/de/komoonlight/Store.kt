@@ -17,6 +17,7 @@ class Store(private val ds: DataStore<Preferences>) {
     private val voice = booleanPreferencesKey("voice_enabled")
     private val uploaded = stringSetPreferencesKey("uploaded_tracks")
     private val map = booleanPreferencesKey("map_enabled")
+    private val screenOn = booleanPreferencesKey("screen_on_while_recording")
 
     suspend fun mapEnabled(): Boolean = ds.data.first()[map] ?: true
     suspend fun setMapEnabled(on: Boolean) { ds.edit { it[map] = on } }
@@ -24,6 +25,10 @@ class Store(private val ds: DataStore<Preferences>) {
     /** Dateinamen der Aufzeichnungen, die schon bei Komoot sind. */
     suspend fun uploadedTracks(): Set<String> = ds.data.first()[uploaded].orEmpty()
     suspend fun markUploaded(file: String) { ds.edit { it[uploaded] = it[uploaded].orEmpty() + file } }
+
+    /** Display während Aufnahme/Navigation anlassen – LightOS stoppt GPS bei ausgeschaltetem Display. */
+    suspend fun screenOnEnabled(): Boolean = ds.data.first()[screenOn] ?: true
+    suspend fun setScreenOnEnabled(on: Boolean) { ds.edit { it[screenOn] = on } }
 
     suspend fun voiceEnabled(): Boolean = ds.data.first()[voice] ?: true
     suspend fun setVoiceEnabled(on: Boolean) { ds.edit { it[voice] = on } }

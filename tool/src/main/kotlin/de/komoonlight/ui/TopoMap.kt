@@ -55,6 +55,7 @@ fun TopoMap(
     val mid = center ?: position ?: route?.let { Pt(it.lat[0], it.lon[0]) }
     val pan by rememberUpdatedState(onPan)
     val zoomed by rememberUpdatedState(onZoom)
+    val radiusNow by rememberUpdatedState(radiusM)
 
     BoxWithConstraints(modifier) {
         val halfPx = with(LocalDensity.current) { minOf(maxWidth, maxHeight).toPx() } / 2
@@ -68,7 +69,7 @@ fun TopoMap(
         LaunchedEffect(halfPx) {
             snapshotFlow { state.zoom }.collect { z ->
                 val r = radiusFor(z, lat, halfPx)
-                if (abs(r - radiusM) / radiusM > 0.02) zoomed(r)
+                if (abs(r - radiusNow) / radiusNow > 0.02) zoomed(r)
             }
         }
 

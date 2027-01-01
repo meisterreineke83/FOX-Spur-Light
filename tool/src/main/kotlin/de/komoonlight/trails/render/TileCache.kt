@@ -69,6 +69,12 @@ class TileCache(private val renderer: TileRenderer, val capacity: Int = 40) {
         }
     }
 
+    /** Spur: gezeichnete Kacheln vergessen (nach Download/Löschen), Cache bleibt benutzbar. */
+    fun clear() {
+        tiles.evictAll()
+        _version.value++
+    }
+
     fun close() {
         scope.cancel()
         tiles.evictAll()

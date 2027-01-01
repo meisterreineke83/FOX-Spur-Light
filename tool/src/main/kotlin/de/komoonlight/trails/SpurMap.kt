@@ -78,8 +78,11 @@ object SpurMap {
         }
     }
 
-    /** Gezeichnete Kacheln vergessen, z. B. nach einem Download (leere Stellen neu zeichnen). */
-    fun reset() = synchronized(this) { cache?.close(); cache = null; dem = null }
+    /**
+     * Gezeichnete Kacheln vergessen, z. B. nach einem Download (leere Stellen neu zeichnen).
+     * Nicht schließen: eine offene Karte hält denselben Cache.
+     */
+    fun reset() = synchronized(this) { cache?.clear() }
 
     fun storedBytes(filesDir: File): Long =
         File(filesDir, "tiles").walkTopDown().filter { it.isFile }.sumOf { it.length() }

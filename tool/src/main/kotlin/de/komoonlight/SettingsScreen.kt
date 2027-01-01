@@ -35,13 +35,14 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.launch
 
 /** Muss zu versionName in lighttool.toml passen (prüft SettingsTest). */
-const val APP_VERSION = "0.13.1"
+const val APP_VERSION = "0.14.0"
 
 class SettingsViewModel(dataStore: DataStore<Preferences>) : LightViewModel<Unit>() {
     private val store = Store(dataStore)
 
     val map = MutableStateFlow(true)
     val voice = MutableStateFlow(true)
+    val screenOn = MutableStateFlow(true)
     val loggedIn = MutableStateFlow(false)
 
     override fun onScreenShow(screen: SimpleLightScreen<Unit>) {
@@ -49,12 +50,14 @@ class SettingsViewModel(dataStore: DataStore<Preferences>) : LightViewModel<Unit
         viewModelScope.launch {
             map.value = store.mapEnabled()
             voice.value = store.voiceEnabled()
+            screenOn.value = store.screenOnEnabled()
             loggedIn.value = store.session() != null
         }
     }
 
     fun toggleMap() { map.value = !map.value; viewModelScope.launch { store.setMapEnabled(map.value) } }
     fun toggleVoice() { voice.value = !voice.value; viewModelScope.launch { store.setVoiceEnabled(voice.value) } }
+    fun toggleScreenOn() { screenOn.value = !screenOn.value; viewModelScope.launch { store.setScreenOnEnabled(screenOn.value) } }
     fun logout() = viewModelScope.launch { store.save(null); loggedIn.value = false }
 }
 
@@ -68,6 +71,7 @@ class SettingsScreen(sealedActivity: SealedLightActivity) : LightScreen<Unit, Se
         val themeColors by LightThemeController.colors.collectAsState()
         val map by viewModel.map.collectAsState()
         val voice by viewModel.voice.collectAsState()
+        val screenOn by viewModel.screenOn.collectAsState()
         val loggedIn by viewModel.loggedIn.collectAsState()
 
         LightTheme(colors = themeColors) {
@@ -79,6 +83,8 @@ class SettingsScreen(sealedActivity: SealedLightActivity) : LightScreen<Unit, Se
                 )
                 Setting("KARTE", if (map) "AN" else "AUS") { viewModel.toggleMap() }
                 Setting("ANSAGEN", if (voice) "AN" else "AUS") { viewModel.toggleVoice() }
+                // Ohne Display misst LightOS kein GPS → Lücken in der Aufzeichnung
+                Setting("DISPLAY BEI AUFNAHME", if (screenOn) "AN" else "AUS") { viewModel.toggleScreenOn() }
                 Setting("KOMOOT", if (loggedIn) "ABMELDEN" else "ANMELDEN") {
                     if (loggedIn) viewModel.logout() else navigateTo<Unit>({ LoginScreen(it) })
                 }

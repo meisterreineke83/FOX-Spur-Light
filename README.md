@@ -16,7 +16,7 @@ Das Repo enthält das komplette [Light SDK](https://github.com/lightphone/light-
 > Nutzt dieselben **inoffiziellen** Komoot-Endpunkte wie [KomootGPX](https://pypi.org/project/komootgpx/).
 > Nur für den privaten Gebrauch mit dem eigenen Account. Komoot kann die Endpunkte jederzeit ändern.
 
-## Funktionen (v0.14)
+## Funktionen (v0.15)
 
 - **Startscreen mit vier großen Knöpfen**: Bike, Hike, Past (gefahren), Future (geplant);
   Zahnrad für Einstellungen (Karte, Ansagen, Komoot-Konto, Version)
@@ -31,11 +31,15 @@ Das Repo enthält das komplette [Light SDK](https://github.com/lightphone/light-
   - geplante Tour: Vorschau der ganzen Route, Navigation erst mit **„Route starten“**,
     „Beenden“ speichert die Fahrt (→ Komoot)
   - gefahrene Tour: nur ansehen – ohne Aufnahme- und Ton-Knopf
-- **Karte im Hintergrund** (OpenStreetMap in Graustufen, doppelt groß für das dichte Display),
-  darüber Route, eigener Weg gepunktet und Pfeil in Fahrtrichtung; + / − rechts auf der Karte,
-  Karte mit dem Finger verschiebbar (Zielkreuz holt sie zurück zur Position bzw. ganzen Route),
-  „Karte“ schaltet sie ab. Kacheln entlang der Route werden vorab geladen (< 250, gemäß OSM-Regeln)
-  und 60 Tage zwischengespeichert → auch ohne Netz. Lädt die Karte nicht, steht der Grund unten links.
+- **Topo-Karte aus [Trails](https://github.com/gauthierhien/trails-app-lightos)**: Vektorkarte in
+  Schwarz-Weiß mit Wegen, Straßen, Gewässern, Höhenlinien und Ortsnamen; darüber Route mit
+  Richtungspfeilen, eigener Weg gestrichelt und Pfeil in Fahrtrichtung. + / − rechts, mit einem Finger
+  verschieben, mit zwei Fingern zoomen, drehen und kippen (Kompass stellt zurück). Fehlende Kacheln
+  werden bei Netz nachgeladen und bleiben auf dem Phone.
+- **Höhenprofil** (Berg-Knopf auf der Karte): ganze Tour, beim Navigieren mit eigener Position; Höhenmeter im Kopf
+- **Offline-Karte**: „Offline laden“ in der Tourvorschau holt einen Streifen von etwa 2 km um die Tour
+  (läuft auch bei ausgeschaltetem Display weiter); danach geht alles im Flugmodus.
+  Speicher in den Einstellungen unter „Karten“ einsehen und löschen.
 - Nächste Abbiegung groß ab 300 m („→ 120 m rechts, Hauptstraße“), sonst Rest-km
 - **Sprachansagen** auf Deutsch: „In zweihundert Metern rechts abbiegen“, „Jetzt rechts abbiegen“,
   „Du hast die Route verlassen“, „Du hast dein Ziel erreicht“ – oben rechts „Ton an / Stumm“
@@ -91,9 +95,9 @@ tool/
     ├── nav/VoicePrompts.kt         Ereignis → Sprachclip
     ├── nav/VoiceAnnouncer.kt       Abspielen über LightAudio
     ├── geo/                        Geometrie, GPX, Kartenprojektion (MapView, getestet)
-    ├── map/TileStore.kt            Kartenkacheln laden + zwischenspeichern
+    ├── trails/                     Karte, Höhenprofil, Offline-Download aus Trails (MIT, siehe LICENSE-Trails)
     ├── ui/Pictogram.kt             Symbole der großen Knöpfe
-    └── ui/RouteView.kt             Karte + Route zeichnen
+    └── ui/TopoMap.kt               Trails-Karte mit Spurs Steuerung (Mitte, Zoom, Folgen)
 ```
 
 ## Upload zu Komoot
@@ -106,11 +110,16 @@ der Grund unten auf dem Startscreen. Sportart ändern: Parameter `sport` (z. B. 
 
 ## Karte
 
-Kartendaten und Kacheln © [OpenStreetMap-Mitwirkende](https://www.openstreetmap.org/copyright),
-geladen von `tile.openstreetmap.org` gemäß [Tile Usage Policy](https://operations.osmfoundation.org/policies/tiles/)
-(eigener User-Agent, Zwischenspeicher, kein Massen-Download). CARTO-Kacheln brauchen inzwischen einen API-Schlüssel.
-Eine Kartenbibliothek wie osmdroid erlaubt das Light-SDK nicht – die Kacheln werden deshalb selbst
-gezeichnet (`TileStore` + `RouteView`), mit höchstens zwei gleichzeitigen Downloads.
+Die Karte stammt aus [Trails](https://github.com/gauthierhien/trails-app-lightos) von Gauthier Hien
+(MIT-Lizenz, siehe `LICENSE-Trails`): eigene Darstellung von Vektorkacheln, Höhenlinien aus einem
+Höhenmodell, Höhenprofil und Korridor-Download. Spur ergänzt das Nachladen bei Netz (`OnlineTiles`),
+die Aufzeichnung als zweite Linie und den Richtungspfeil.
+
+- Kartendaten © [OpenStreetMap-Mitwirkende](https://www.openstreetmap.org/copyright) (ODbL),
+  Vektorkacheln von [OpenFreeMap](https://openfreemap.org) im OpenMapTiles-Schema
+- Höhen von [Terrain Tiles](https://registry.opendata.aws/terrain-tiles/) (AWS Open Data)
+- „Offline laden“ folgt den OpenFreeMap-Regeln wie Trails: nur auf Knopfdruck, höchstens
+  3.000 Kacheln und 50 MB pro Lauf, 4 parallele Anfragen, eigener User-Agent.
 
 ## Sprachansagen
 

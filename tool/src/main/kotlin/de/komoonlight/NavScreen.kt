@@ -58,6 +58,7 @@ import de.komoonlight.geo.Gpx
 import de.komoonlight.geo.Pt
 import de.komoonlight.komoot.KomootClient
 import de.komoonlight.location.GpsEvent
+import de.komoonlight.location.BackgroundGps
 import de.komoonlight.location.gpsLoggerLocations
 import de.komoonlight.location.lightOsLocations
 import de.komoonlight.nav.NavEvent
@@ -106,6 +107,8 @@ class NavViewModel(
     private val voice: VoiceAnnouncer,
     private val store: Store,
     private val filesDir: File,
+    /** Für den Hintergrund-GPS-Job. */
+    private val lightCtx: com.thelightphone.sdk.SealedLightContext,
     /** Für den Startscreen: warum eine Fahrt leer blieb. */
     private val notice: MutableStateFlow<String?>,
 ) : LightViewModel<Unit>() {
@@ -159,6 +162,10 @@ class NavViewModel(
     /** Fahrtrichtung: aus der Navigation, sonst aus der eigenen Bewegung. */
     val heading = MutableStateFlow<Double?>(null)
     private var lastMoved: Pt? = null
+    /** Zeitstempel des letzten verarbeiteten Fixes – Job und Screen liefern dieselben Punkte. */
+    private var lastFixTime = 0L
+    /** Test: GPS im Hintergrund-Job (Einstellung). */
+    private var backgroundGpsOn = true
 
     /** Eine laufende Aufzeichnung und ihre Datei. */
     private class Recording(val file: String, val stamp: String) { var written = 0 }
@@ -176,6 +183,7 @@ class NavViewModel(
             voice.enabled = voiceOn.value
             mapOn.value = store.mapEnabled()
             screenOn.value = store.screenOnEnabled()
+            backgroundGpsOn = store.backgroundGpsEnabled()
         }
         if (ref != null) viewModelScope.launch {
             try {
@@ -210,8 +218,13 @@ class NavViewModel(
                 // LightOS hat Vorrang; Warte-Hinweise nur, solange von keiner Quelle Punkte kommen.
                 var lastLightOsFix = 0L
                 var lastAnyFix = 0L
+                // Test: zusätzlich ein LightJob, der das GPS bei ausgeschaltetem Display halten soll
+                if (recording.value && backgroundGpsOn && !BackgroundGps.start(lightCtx)) {
+                    gpsInfo.value = "Hintergrund-GPS ließ sich nicht starten"
+                }
                 merge(
                     lightOsLocations().map { true to it },
+                    BackgroundGps.events.map { true to it },
                     gpsLoggerLocations().map { false to it },
                 ).collect { (fromLightOs, e) ->
                     val now = System.currentTimeMillis()
@@ -240,6 +253,7 @@ class NavViewModel(
 
     private fun stopGps() {
         gpsJob?.cancel(); gpsJob = null
+        BackgroundGps.stop(lightCtx)
     }
 
     /** Geplante Tour: Navigation + Aufzeichnung starten. */
@@ -271,6 +285,9 @@ class NavViewModel(
     }
 
     private fun onPosition(p: Pt, accuracyM: Double) {
+        // Derselbe Fix kommt vom Screen und vom Hintergrund-Job: nur einmal verarbeiten
+        val t = p.time
+        if (t != null) { if (t <= lastFixTime) return; lastFixTime = t }
         position.value = p
         // Grobe Fixes zeigen die Position schon an, aufgezeichnet/navigiert wird erst ab ±50 m (wie Trails)
         if (accuracyM > GOOD_ACCURACY_M) {
@@ -370,11 +387,13 @@ class NavViewModel(
     fun toggleRecording() {
         if (recording.value) {
             recording.value = false
+            BackgroundGps.stop(lightCtx)
             saveTrack()?.let { message.value = "Gespeichert: $it" }
         } else {
             resetRecording()
             recording.value = true
             message.value = null
+            if (backgroundGpsOn && gpsJob != null) BackgroundGps.start(lightCtx)
         }
     }
 
@@ -432,6 +451,7 @@ class NavViewModel(
         else "Nichts aufgezeichnet: " + (gpsInfo.value ?: "zu wenig GPS-Punkte")
 
     override fun onCleared() {
+        BackgroundGps.stop(lightCtx)
         if (recording.value && saveTrack() == null) notice.value = nothingRecorded()
         voice.release()
     }
@@ -454,6 +474,7 @@ class NavScreen(
             lightContext.fileShare, sealedActivity.vibrator,
             VoiceAnnouncer(DefaultLightAudio(sealedActivity)), Store(lightContext.dataStore),
             lightContext.filesDir,
+            lightContext,
             notice,
         )
 

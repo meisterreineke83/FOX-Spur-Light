@@ -35,7 +35,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.launch
 
 /** Muss zu versionName in lighttool.toml passen (prüft SettingsTest). */
-const val APP_VERSION = "0.15.0"
+const val APP_VERSION = "0.16.0"
 
 class SettingsViewModel(dataStore: DataStore<Preferences>, private val filesDir: java.io.File) : LightViewModel<Unit>() {
     private val store = Store(dataStore)
@@ -43,6 +43,7 @@ class SettingsViewModel(dataStore: DataStore<Preferences>, private val filesDir:
     val map = MutableStateFlow(true)
     val voice = MutableStateFlow(true)
     val screenOn = MutableStateFlow(true)
+    val backgroundGps = MutableStateFlow(true)
     val loggedIn = MutableStateFlow(false)
     /** Gespeicherte Kartenkacheln in Bytes. */
     val mapBytes = MutableStateFlow(0L)
@@ -53,6 +54,7 @@ class SettingsViewModel(dataStore: DataStore<Preferences>, private val filesDir:
             map.value = store.mapEnabled()
             voice.value = store.voiceEnabled()
             screenOn.value = store.screenOnEnabled()
+            backgroundGps.value = store.backgroundGpsEnabled()
             loggedIn.value = store.session() != null
             mapBytes.value = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { de.komoonlight.trails.SpurMap.storedBytes(filesDir) }
         }
@@ -60,6 +62,7 @@ class SettingsViewModel(dataStore: DataStore<Preferences>, private val filesDir:
 
     fun toggleMap() { map.value = !map.value; viewModelScope.launch { store.setMapEnabled(map.value) } }
     fun toggleVoice() { voice.value = !voice.value; viewModelScope.launch { store.setVoiceEnabled(voice.value) } }
+    fun toggleBackgroundGps() { backgroundGps.value = !backgroundGps.value; viewModelScope.launch { store.setBackgroundGpsEnabled(backgroundGps.value) } }
     fun toggleScreenOn() { screenOn.value = !screenOn.value; viewModelScope.launch { store.setScreenOnEnabled(screenOn.value) } }
     fun clearMaps() = viewModelScope.launch { de.komoonlight.trails.SpurMap.clearAll(filesDir); mapBytes.value = 0 }
     fun logout() = viewModelScope.launch { store.save(null); loggedIn.value = false }
@@ -76,6 +79,7 @@ class SettingsScreen(sealedActivity: SealedLightActivity) : LightScreen<Unit, Se
         val map by viewModel.map.collectAsState()
         val voice by viewModel.voice.collectAsState()
         val screenOn by viewModel.screenOn.collectAsState()
+        val backgroundGps by viewModel.backgroundGps.collectAsState()
         val loggedIn by viewModel.loggedIn.collectAsState()
         val mapBytes by viewModel.mapBytes.collectAsState()
 
@@ -90,6 +94,8 @@ class SettingsScreen(sealedActivity: SealedLightActivity) : LightScreen<Unit, Se
                 Setting("ANSAGEN", if (voice) "AN" else "AUS") { viewModel.toggleVoice() }
                 // Ohne Display misst LightOS kein GPS → Lücken in der Aufzeichnung
                 Setting("DISPLAY BEI AUFNAHME", if (screenOn) "AN" else "AUS") { viewModel.toggleScreenOn() }
+                // Test: GPS über einen Hintergrund-Job, damit das Display ausgehen darf
+                Setting("GPS HINTERGRUND", if (backgroundGps) "AN" else "AUS") { viewModel.toggleBackgroundGps() }
                 // Offline-Karten und unterwegs nachgeladene Kacheln; lassen sich neu laden
                 Setting("KARTEN", if (mapBytes > 0) "%.0f MB LÖSCHEN".format(mapBytes / 1_000_000.0) else "LEER",
                     onClick = if (mapBytes > 0) ({ viewModel.clearMaps(); Unit }) else null)

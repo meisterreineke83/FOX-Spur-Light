@@ -16,7 +16,7 @@ Das Repo enthält das komplette [Light SDK](https://github.com/lightphone/light-
 > Nutzt dieselben **inoffiziellen** Komoot-Endpunkte wie [KomootGPX](https://pypi.org/project/komootgpx/).
 > Nur für den privaten Gebrauch mit dem eigenen Account. Komoot kann die Endpunkte jederzeit ändern.
 
-## Funktionen (v0.15)
+## Funktionen (v0.16)
 
 - **Startscreen mit vier großen Knöpfen**: Bike, Hike, Past (gefahren), Future (geplant);
   Zahnrad für Einstellungen (Karte, Ansagen, Komoot-Konto, Version)
@@ -48,6 +48,7 @@ Das Repo enthält das komplette [Light SDK](https://github.com/lightphone/light-
   hochgeladen („21.10.2026, 17:45 Radtour“, Sportart Fahrrad). Ohne Netz oder Anmeldung wartet sie
   und wird beim nächsten Öffnen des Startscreens nachgeholt – antippen versucht es sofort erneut.
 - Zusätzlich als GPX im **LightOS Tool Manager** (Browser) unter „Aufzeichnungen“
+- **Test: GPS im Hintergrund** (Einstellung „GPS Hintergrund“): ein LightJob hält das GPS, damit das Display ausgehen darf – ob LightOS das zulässt, wird getestet
 - **Display bleibt während Aufnahme/Navigation an** (abschaltbar in den Einstellungen): LightOS pausiert das GPS bei ausgeschaltetem Display, das gab Lücken im Track
 - **GPS über „GPS Logger for Android“**, solange LightOS Spur den Standort verweigert (siehe unten)
 

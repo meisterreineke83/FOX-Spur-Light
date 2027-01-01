@@ -18,6 +18,7 @@ class Store(private val ds: DataStore<Preferences>) {
     private val uploaded = stringSetPreferencesKey("uploaded_tracks")
     private val map = booleanPreferencesKey("map_enabled")
     private val screenOn = booleanPreferencesKey("screen_on_while_recording")
+    private val backgroundGps = booleanPreferencesKey("background_gps_job")
 
     suspend fun mapEnabled(): Boolean = ds.data.first()[map] ?: true
     suspend fun setMapEnabled(on: Boolean) { ds.edit { it[map] = on } }
@@ -29,6 +30,10 @@ class Store(private val ds: DataStore<Preferences>) {
     /** Display während Aufnahme/Navigation anlassen – LightOS stoppt GPS bei ausgeschaltetem Display. */
     suspend fun screenOnEnabled(): Boolean = ds.data.first()[screenOn] ?: true
     suspend fun setScreenOnEnabled(on: Boolean) { ds.edit { it[screenOn] = on } }
+
+    /** Test: GPS in einem LightJob halten, damit es bei ausgeschaltetem Display weiterläuft. */
+    suspend fun backgroundGpsEnabled(): Boolean = ds.data.first()[backgroundGps] ?: true
+    suspend fun setBackgroundGpsEnabled(on: Boolean) { ds.edit { it[backgroundGps] = on } }
 
     suspend fun voiceEnabled(): Boolean = ds.data.first()[voice] ?: true
     suspend fun setVoiceEnabled(on: Boolean) { ds.edit { it[voice] = on } }
